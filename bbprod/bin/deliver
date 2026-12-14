@@ -20,7 +20,8 @@ if cmd == 'plan':
         for root in ROOTS:
             d = f'{root}/{FOLDER[L]}'
             files.append({'stagedPath': f"{O}/{r['file']}", 'devicePath': f"{d}/{r['file']}"})
-            files.append({'stagedPath': f"{O}/covers/{n}.jpg", 'devicePath': f"{d}/covers/{n}.jpg"})
+            # drives name covers after the EPUB (covers/<epub stem>.jpg), like every book delivered before bbprod
+            files.append({'stagedPath': f"{O}/covers/{n}.jpg", 'devicePath': f"{d}/covers/{os.path.splitext(r['file'])[0]}.jpg"})
     print(json.dumps({'ranks': list(rels)[:mx], 'files': files}, ensure_ascii=False, indent=1))
 elif cmd == 'contents':
     listing, old, out = sys.argv[3:6]
