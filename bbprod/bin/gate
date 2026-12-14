@@ -50,6 +50,13 @@ eng = re.compile(r'\b(FLUX|Krea|Kontext|gpt-image|DALL[·\-]E|DALL·E|Midjourney
 for n, t in txt.items():
     m = eng.search(strip(t) if not n.endswith('.css') else '')
     if m: F('ENGINE', f'{n}: {m.group(0)}')
+# FRONTPUNCT: space before ; : ! ? in front matter (wrong outside French)
+_lang = (re.search(r'<dc:language>([a-z]{2})', ''.join(t for n, t in txt.items() if n.endswith('.opf'))) or [None, ''])[1]
+if _lang and _lang != 'fr':
+    for n, t in xh.items():
+        if re.search(r'bb-(credits|edition|author|colophon)', n):
+            m = re.search(r'\w[ \u00a0\u202f]+[;:!?]', strip(t))
+            if m: F('FRONTPUNCT', f'{n}: {m.group(0)!r}')
 # CAPTION
 for n, t in xh.items():
     if '<figcaption' in t and not re.search(r'bb-?author', n): F('CAPTION', f'{n}: figcaption')

@@ -5,7 +5,7 @@ Refuses unless the release gate passes (incl. cover/plan.json from tools/covplan
   FILE.epub, covers/NNN.jpg, NNN.release.json   and appends the font pair to production/usedfonts_LANG.txt,
   a thumbnail to production/recent_covers/LANG/ (last 12 kept), and marks the queue row built.
 """
-import sys, os, json, shutil, hashlib, subprocess, time, glob
+import sys, os, re, json, shutil, hashlib, subprocess, time, glob
 a = sys.argv[1:]
 def opt(n, d=None):
     if n in a: i = a.index(n); v = a[i+1]; del a[i:i+2]; return v
@@ -16,6 +16,8 @@ P = os.environ.get('BBP', '/mnt/project-files/production'); BIN = os.path.dirnam
 DEF_ISBN = {'it': '978-0-00-000000-2 (provvisorio)', 'es': '978-0-00-000000-2 (provisional)', 'fr': '978-0-00-000000-2 (provisoire)',
             'en': '978-0-00-000000-2', 'de': '978-0-00-000000-2 (vorläufig)'}
 ISBN = ISBN or DEF_ISBN.get(L, '978-0-00-000000-2')
+if not re.match(rf'^{N}_[A-Za-z].*_{L.upper()}\.epub$', os.path.basename(F)):
+    sys.exit(f'STAGE REFUSED: file name must be {N}_Author_Title_{L.upper()}.epub (got {os.path.basename(F)})')
 r = subprocess.run([sys.executable, os.path.join(BIN, 'gate'), F, '--book', 'book.json', '--cover', 'cover/cover.jpg',
                     '--covers-dir', f'{P}/recent_covers/{L}'] + ([] if REBUILD else ['--plan', 'cover/plan.json', '--lang', L, '--fonts', FP,
                     '--usedfonts', f'{P}/usedfonts_*.txt,/mnt/project-files/*/usedfonts_*.txt,/mnt/project-files/english-toolkit/usedfonts_*.txt']),
