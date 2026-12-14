@@ -3,11 +3,11 @@
 import json,re,glob,os
 base=json.load(open('../../keep/1397/book.json'))
 b={x:base[x] for x in ('isbn','isbn_h','isbn_provisional','source_dir')}
-M=json.load(open('meta.json')); P=json.load(open('portrait.json'))
-b.update(author=M['author'],author_file_as=M['file_as'],portrait='portrait.jpg',portrait_alt=P['alt'],portrait_cap=P['cap'],author_html=open('auth.html').read().strip())
+M=json.load(open('meta.json')); P=json.load(open('portrait.json')) if os.path.exists('portrait.json') else None
+b.update(author=M['author'],author_file_as=M['file_as'],**(dict(portrait='portrait.jpg',portrait_alt=P['alt'],portrait_cap=P['cap']) if P else dict(portrait_exception=M.get('portrait_exception','Alex approved release without author portrait'))),author_html=open('auth.html').read().strip())
 b.update(territory=M.get('territory'),title=M['title'],subtitle=M.get('subtitle'),lang='it-IT',cover='cover/cover.jpg',source_dc=M['source'],colophon=[],illus_line=M.get('illus_line','Edizione illustrata' if (json.load(open('kk.json')) if os.path.exists('kk.json') else []) or glob.glob('img_orig/*') or os.path.exists('figs.json') else None),
  subjects=M['subjects'],description=open('desc.html').read().strip(),edition_html=open('ed.html').read().strip(),
- credits_html='<p><strong>Testo.</strong> '+M['credits']+'</p>'+M.get('illus_credit','<p><strong>Illustrazioni e copertina.</strong> Realizzate per questa edizione da Boundary Bay Publishing.</p>')+'<p><strong>Ritratto dell’autore.</strong> '+P['credit']+'</p>')
+ credits_html='<p><strong>Testo.</strong> '+M['credits']+'</p>'+M.get('illus_credit','<p><strong>Illustrazioni e copertina.</strong> Realizzate per questa edizione da Boundary Bay Publishing.</p>')+('<p><strong>Ritratto dell’autore.</strong> '+P['credit']+'</p>' if P else ''))
 spine=json.load(open('src/spine.json'))
 def Pp(f): return [re.sub('<[^>]+>','',p) for p in re.findall(r'<p[^>]*>(.*?)</p>',open('src/text/'+f).read(),re.S)]
 D={f:Pp(f) for f in spine}
