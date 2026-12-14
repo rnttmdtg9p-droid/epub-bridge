@@ -1,0 +1,15 @@
+#!/bin/bash
+# usage: rel_fr.sh NNN FILE "Title — Author" "Font pair"   (run inside b/esNNN)
+set -e
+N=$1; F=$2; LINE=$3; FP=$4; S=/mnt/project-files/french-expansion
+sha1sum $F | cut -c1-8
+cp $F $S/epubs/; cp cover/cover.jpg $S/covers/$N.jpg
+printf '%s\t978-0-00-000000-2 (provisoire)\t%s %s\n' $F $N "$LINE" >> $S/CONTENTS.txt
+echo "$FP (FR $N ${LINE%% — *})" >> $S/usedfonts_FR.txt
+D=$(basename $PWD)
+( cd .. && tar czf /tmp/${D}_src.tgz --exclude="$D/tess" --exclude="$D/img2" --exclude="$D/es_full.txt" --exclude="$D/dl/*.xml" --exclude="$D/scan" --exclude='*.epub' --exclude="$D/epub" --exclude="$D/img/*.png" --exclude="$D/t/es_full.txt" --exclude="$D/dl/*.pdf" $D )
+mv /tmp/${D}_src.tgz /home/user/W/srcbak/ && ls -la /home/user/W/srcbak/${D}_src.tgz | awk '{print $5}'
+python3 -c "
+from PIL import Image; im=Image.open('cover/cover.jpg').convert('RGB').resize((586,900)); im.save('/home/user/W/dl_fr/$N.jpg',quality=85)"
+cp $F /home/user/W/dl_fr/$N.zip
+du -h $F | cut -f1

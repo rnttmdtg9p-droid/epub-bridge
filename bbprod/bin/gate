@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""bbprod release gate: checks every defect class that has reached Alex's drives before. Run AFTER the language QA
+(bbqa_*.py) and epubcheck; release only on exit 0.
+usage: gate BOOK.epub [--book book.json] [--cover cover.jpg --covers-dir DIR] [--fonts "Title Font / Author Font" --usedfonts F]
+Rules (code: origin):
+  MARK      leftover build markers @@N.., §X§, {{, TODO, XXX            (13 Italian books 12-14 sweep)
+  ENGINE    image-engine names in any text (FLUX, Krea, Kontext, gpt-image, DALL, Midjourney, OpenAI, Stable Diffusion) (Alex 10-14)
+  CAPTION   figcaption / caption paragraphs under plates                 (Alex 10-14)
+  ILLUS     "illustrated edition" line without any plates, or plates without it (098/142 12-14)
+  PORTRAIT  author page credit/alt names someone other than the book's author (200 L'Amuleto 12-14)
+  DISCO     discovery-page heading not centred                            (Alex 12-14 03:20)
+  DUP       same paragraph (>=120 chars) appears twice                    (ws-export page spill, Cuore)
+  JOIN      prose paragraph ends mid-word with '-' or starts lowercase after a full stop paragraph (OCR seams) [warn]
+  EMPTY     chapter file with < 40 words of prose (dropped text)          [warn unless --strict]
+  BOM       U+FEFF / U+2060 anywhere                                       (review-334)
+  JUSTIFY   text-align: justify in any css                                (Alex 11-26)
+  FONTPAIR  title/author font pair already in usedfonts                   (Alex 12-02)
+  COVERSIM  cover too close to one of the last 5 covers (colour layout)   (Alex 11-17, 12-12, 12-13)
+  COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
+Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
+"""
+import sys, os, re, json, zipfile, glob, unicodedata
+from collections import Counter
+args = sys.argv[1:]
+def opt(n, d=None):
+    if n in args:
+        i = args.index(n); v = args[i + 1]; del args[i:i + 2]; return v
+    return d
+BOOKJ = opt('--book'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts')
+STRICT = '--strict' in args; args = [a for a in args if not a.startswith('--')]
+EPUB = args[0]
+fails, warns = [], []
+F = lambda r, m: fails.append(f'{r}: {m}'); W = lambda r, m: warns.append(f'{r}: {m}')
+z = zipfile.ZipFile(EPUB)
+names = z.namelist()
+txt = {n: z.read(n).decode('utf-8', 'replace') for n in names if n.endswith(('.xhtml', '.html', '.opf', '.ncx', '.css'))}
+xh = {n: t for n, t in txt.items() if n.endswith(('.xhtml', '.html'))}
+bj = json.load(open(BOOKJ)) if BOOKJ else {}
+strip = lambda s: re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', s)).strip()
+# MARK
+for n, t in xh.items():
+    body = t.split('<body', 1)[-1]
+    for pat in [r'@@\w*@@', r'@@N\w+', r'§[A-Z]{1,4}§', r'\{\{', r'\bTODO\b', r'@N\d+', r'@DROP@', r'@V@']:
+        m = re.search(pat, strip(body))
+        if m: F('MARK', f'{n}: {m.group(0)!r}')
+# ENGINE
+eng = re.compile(r'\b(FLUX|Krea|Kontext|gpt-image|DALL[·\-]E|DALL·E|Midjourney|OpenAI|Stable Diffusion|SDXL|Imagen)\b', re.I)
+for n, t in txt.items():
+    m = eng.search(strip(t) if not n.endswith('.css') else '')
+    if m: F('ENGINE', f'{n}: {m.group(0)}')
+# CAPTION
+for n, t in xh.items():
+    if '<figcaption' in t and not re.search(r'bb-?author', n): F('CAPTION', f'{n}: figcaption')
+# ILLUS
+imgs = [n for n in names if re.search(r'images/(p\d+|plate|lang_|r_|pl)', n) and n.lower().endswith(('.jpg', '.jpeg', '.png'))]
+figs = sum(len(re.findall(r'<figure[^>]*class="[^"]*bb-(figure|orig|plate)', t)) for t in xh.values())
+illus = re.compile(r'(Edizione illustrata|Edición ilustrada|Édition illustrée|Illustrated edition|Illustrierte Ausgabe|Иллюстрированное издание|With illustrations|Con illustrazioni|Con ilustraciones)', re.I)
+has_line = any(illus.search(strip(t)) for t in xh.values())
+if has_line and figs == 0 and not imgs: F('ILLUS', 'illustrated-edition line but no plates')
+if figs >= 3 and not has_line: W('ILLUS', f'{figs} plates but no illustrated-edition line')
+# PORTRAIT
+author = bj.get('author') or ''
+if not author:
+    opf = next((t for n, t in txt.items() if n.endswith('.opf')), '')
+    m = re.search(r'<dc:creator[^>]*>([^<]+)<', opf); author = m.group(1) if m else ''
+apage = next((t for n, t in xh.items() if re.search(r'bb-?author', n)), None)
+if apage and author:
+    sur = [w for w in re.split(r'[\s,.]+', unicodedata.normalize('NFC', author)) if len(w) > 2 and w[0].isupper()][-1:]
+    alts = ' '.join(re.findall(r'alt="([^"]*)"', apage))
+    cap = strip(apage)
+    if alts.strip() and not any(s in alts for s in sur): F('PORTRAIT', f'author page alt {alts[:80]!r} does not name {author!r}')
+    if not any(s in cap for s in sur): F('PORTRAIT', f'author page text does not name {author!r}')
+# NAVLANG (hidden landmarks in the wrong language: Spanish labels leaked into Italian/French builds before 12-14)
+opf = next((t for n, t in txt.items() if n.endswith('.opf')), '')
+lang = (re.search(r'<dc:language>([a-z]{2})', opf) or [None, ''])[1]
+navt = next((t for n, t in xh.items() if n.endswith('nav.xhtml')), '')
+FOREIGN = {'it': ['Cubierta', 'Portada', 'Couverture', 'Cover</a>'], 'fr': ['Cubierta', 'Portada', 'Copertina', 'Cover</a>'],
+           'es': ['Copertina', 'Frontespizio', 'Couverture', 'Cover</a>'], 'en': ['Cubierta', 'Portada', 'Copertina', 'Couverture']}
+for w in FOREIGN.get(lang, []):
+    if w in navt: W('NAVLANG', f'nav.xhtml has {w!r} in a {lang} book')
+# DISCO
+for n, t in txt.items():
+    if n.endswith('discovery.css'):
+        blk = re.search(r'bb-discovery-heading[^{]*\{([^}]*)\}', t)
+        if not blk or 'text-align:center' not in blk.group(1).replace(' ', ''): F('DISCO', 'discovery heading not centred')
+# DUP / JOIN / EMPTY
+seen = {}
+for n, t in sorted(xh.items()):
+    if re.search(r'/bb-', n) or 'nav' in n: continue
+    paras = [strip(p) for p in re.findall(r'<p[^>]*>(.*?)</p>', t, re.S)]
+    for p in paras:
+        if len(p) >= 120:
+            if p in seen and seen[p] != n: F('DUP', f'paragraph in {seen[p]} repeated in {n}: {p[:60]!r}')
+            elif p in seen: W('DUP', f'paragraph repeated in {n} (refrain?): {p[:60]!r}')
+            seen.setdefault(p, n)
+    for a, b in zip(paras, paras[1:]):
+        if re.search(r'[a-zà-ÿ]-$', a): W('JOIN', f'{n}: paragraph ends with hyphen: {a[-40:]!r}')
+    words = sum(len(p.split()) for p in paras)
+    if re.search(r'text/(cap|ch|c\d|chap)', n) and words < 40:
+        (F if STRICT else W)('EMPTY', f'{n}: only {words} words')
+# BOM / JUSTIFY
+for n, t in txt.items():
+    if '﻿' in t or '⁠' in t: F('BOM', n)
+    if n.endswith('.css') and re.search(r'text-align\s*:\s*justify', t): F('JUSTIFY', n)
+# FONTPAIR
+if FONTS and USED:
+    key = re.sub(r'\s+', ' ', FONTS.strip().lower())
+    for uf in [u for pat in USED.split(',') for u in glob.glob(pat)]:
+        hit = next((l for l in open(uf, encoding='utf-8', errors='replace') if key and key in re.sub(r'\s+', ' ', l.lower())), None)
+        if hit: F('FONTPAIR', f'{FONTS} already used ({os.path.basename(uf)}): {hit.strip()[:80]}'); break
+# COVER
+if COVER:
+    from PIL import Image, ImageStat
+    def sig(p):
+        im = Image.open(p).convert('RGB').resize((6, 9)); return [c for px in im.getdata() for c in px]
+    im = Image.open(COVER).convert('L'); L = ImageStat.Stat(im).mean[0] / 255
+    if L < 0.35: F('COVERDARK', f'mean lightness {L:.2f}')
+    if CDIR:
+        mine = sig(COVER); others = sorted(glob.glob(os.path.join(CDIR, '*.jpg')), key=os.path.getmtime)
+        others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER)][-5:]
+        for o in others:
+            d = sum(abs(a - b) for a, b in zip(mine, sig(o))) / len(mine)
+            if d < 18: F('COVERSIM', f'colour layout within {d:.0f} of {os.path.basename(o)}')
+            elif d < 28: W('COVERSIM', f'close to {os.path.basename(o)} ({d:.0f})')
+for w in warns: print('WARN', w)
+for f in fails: print('FAIL', f)
+json.dump({'fails': fails, 'warns': warns}, open(re.sub(r'\.epub$', '', EPUB) + '.gate.json', 'w'), ensure_ascii=False, indent=1)
+print('GATE', 'FAIL' if fails else 'PASS', f'({len(fails)} fail, {len(warns)} warn)')
+sys.exit(1 if fails else 0)

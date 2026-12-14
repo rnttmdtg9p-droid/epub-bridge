@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""bbprod deliver: used by the Delivery thread only.
+  deliver plan LANG [--max 20]      -> prints JSON for device_commit_files: EPUB + cover to BOTH drives for every staged book
+  deliver contents LANG LISTING OLD_CONTENTS OUT     rebuild CONTENTS.txt = exactly one line per EPUB in LISTING
+        LISTING: text file, one EPUB file name per line (from device_list_dir of the Mac language folder)
+        OLD_CONTENTS: the current CONTENTS.txt staged from the Mac (keeps existing lines); new lines come from outbox release.json
+  deliver confirm LANG NNN [NNN..]   -> after both commits verified: mark delivered in queue, delete outbox copies
+Device folders: Mac /Users/alexkroogman/Downloads/boundary_bay_epubs/<folder>/ and /Volumes/Crusable/boundary_bay_epubs/<folder>/
+"""
+import sys, os, json, glob, re, subprocess
+P = os.environ.get('BBP', '/mnt/project-files/production'); BIN = os.path.dirname(os.path.abspath(__file__))
+FOLDER = {'it': 'italian_expansion', 'fr': 'french_expansion', 'es': 'spanish_expansion', 'en': 'english', 'de': 'german_expansion', 'ru': 'russian'}
+ROOTS = ['/Users/alexkroogman/Downloads/boundary_bay_epubs', '/Volumes/Crusable/boundary_bay_epubs']
+cmd, L = sys.argv[1], sys.argv[2]; O = f'{P}/outbox/{L}'
+rels = {os.path.basename(p)[:3]: json.load(open(p)) for p in sorted(glob.glob(f'{O}/*.release.json'))}
+if cmd == 'plan':
+    mx = int(sys.argv[sys.argv.index('--max') + 1]) if '--max' in sys.argv else 20
+    files = []
+    for n, r in list(rels.items())[:mx]:
+        for root in ROOTS:
+            d = f'{root}/{FOLDER[L]}'
+            files.append({'stagedPath': f"{O}/{r['file']}", 'devicePath': f"{d}/{r['file']}"})
+            files.append({'stagedPath': f"{O}/covers/{n}.jpg", 'devicePath': f"{d}/covers/{n}.jpg"})
+    print(json.dumps({'ranks': list(rels)[:mx], 'files': files}, ensure_ascii=False, indent=1))
+elif cmd == 'contents':
+    listing, old, out = sys.argv[3:6]
+    names = [l.strip() for l in open(listing, encoding='utf-8') if l.strip().endswith('.epub')]
+    have = {}
+    for l in open(old, encoding='utf-8'):
+        f = l.split('\t')[0].strip()
+        if re.match(r'^\d{3}_.*\.epub$', f) and f not in have: have[f] = l.rstrip('\n')
+    for r in rels.values(): have[r['file']] = r['contents_line']
+    lines, missing = [], []
+    for f in sorted(set(names), key=lambda x: (int(x[:3]) if x[:3].isdigit() else 9999, x)):
+        if f in have: lines.append(have[f])
+        else: missing.append(f)
+    open(out, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+    print(f'{len(lines)} lines written to {out}; folder has {len(set(names))} EPUBs')
+    if missing: print('NO METADATA for (fix by hand, then rerun):', *missing, sep='\n  ')
+    dropped = [f for f in have if f not in names]
+    if dropped: print('lines dropped (EPUB not in folder):', *dropped[:20], sep='\n  ')
+elif cmd == 'confirm':
+    for n in sys.argv[3:]:
+        n = f'{int(n):03d}'; r = rels.get(n)
+        if not r: print('no release for', n); continue
+        subprocess.run([os.path.join(BIN, 'q'), 'delivered', L, n, r['file']])
+        for p in [f"{O}/{r['file']}", f'{O}/covers/{n}.jpg', f'{O}/{n}.release.json']:
+            if os.path.exists(p): os.remove(p)
+        os.makedirs(f'{P}/ledger', exist_ok=True)
+        with open(f'{P}/ledger/{L}.tsv', 'a', encoding='utf-8') as f:
+            f.write('\t'.join([n, r['file'], r['sha'], r['fonts'], r['owner'], r['staged_at']]) + '\n')
+        print('delivered', n)
