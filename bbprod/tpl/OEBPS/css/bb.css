@@ -1,0 +1,116 @@
+@font-face { font-family: "Spectral"; font-weight: 300; font-style: normal; src: url(../fonts/Spectral-Light.ttf); }
+@font-face { font-family: "Spectral"; font-weight: 300; font-style: italic; src: url(../fonts/Spectral-LightItalic.ttf); }
+@font-face { font-family: "Spectral"; font-weight: 400; font-style: normal; src: url(../fonts/Spectral-Regular.ttf); }
+@font-face { font-family: "Spectral"; font-weight: 400; font-style: italic; src: url(../fonts/Spectral-Italic.ttf); }
+@font-face { font-family: "Spectral"; font-weight: 600; font-style: normal; src: url(../fonts/Spectral-SemiBold.ttf); }
+@font-face { font-family: "Spectral SC"; font-weight: 400; font-style: normal; src: url(../fonts/SpectralSC-Regular.ttf); }
+@font-face { font-family: "Mulish"; font-weight: 200 900; font-style: normal; src: url(../fonts/Mulish-Variable.ttf); }
+
+body { font-family: "Spectral", Georgia, serif; font-size: 1rem; line-height: 1.5; margin: 0 1em; }
+p { margin: 0; overflow-wrap: break-word; text-indent: 1.5em; text-align: left; hyphens: auto; -epub-hyphens: auto; orphans: 2; widows: 2; }
+em { font-style: italic; }
+
+/* --- locked BB principal opening (Master §24.1) --- */
+body.bb-chapter-document, section.bb-reference-opening { break-before: auto; page-break-before: auto; }
+header.bb-opening-page { margin-top: 0; padding-top: 14rem; padding-top: min(14rem, max(0.5rem, calc(100vh - 24rem))); break-after: avoid-page; page-break-after: avoid; }
+header.bb-opening-page + * { break-before: avoid-page; page-break-before: avoid; }
+h1.article-opening { overflow-wrap: break-word; font-family: "Spectral", Georgia, serif; font-size: 2rem; font-weight: 300; line-height: 1; margin: 0 0 1rem; text-align: center; }
+h1.article-opening > span.bb-chapter-title { display: block; font-size: inherit; }
+h1.article-opening.bb-numbered-opening > span.bb-chapter-title.bb-long-chapter-title { font-size: 1rem; line-height: 1.5; }
+h1.article-opening > strong.bb-chapter-number:first-child { color: #666; display: block; font-family: "Spectral SC", "Spectral", Georgia, serif; font-size: inherit; font-weight: 400; }
+h1.article-opening > strong.bb-chapter-number:first-child + span.bb-chapter-rule { border-top: 0.5px solid #666; display: block; margin: 0.75em auto 0; padding-top: 0.45rem; width: 2rem; }
+p.bb-chapter-argument { font-style: italic; text-align: center; text-indent: 0; margin: 0 0 1.5em; hyphens: manual; -epub-hyphens: manual; }
+p.bb-chapter-argument em { font-style: italic; }
+
+/* --- explicit two-line initial (Master §25.3) --- */
+.article-lead { text-indent: 0; orphans: 3; widows: 3; }
+.bb-dropcap-box { float: left; font-family: "Spectral", Georgia, serif; font-size: 3.4em; font-weight: 400; line-height: 0.65; margin: 0.115em 0.1em 0 0; padding: 0; color: inherit; }
+.bb-dropcap { font: inherit; line-height: inherit; }
+
+/* --- text furniture --- */
+p.bb-centered { text-align: center; text-indent: 0; margin: 0.75em 0; }
+p.bb-signature { text-align: right; text-indent: 0; margin-top: 0.75em; }
+div.bb-verse { margin: 1em 0 1em 2em; }
+p.bb-stanza { text-indent: 0; text-align: left; margin: 0 0 0.75em; hyphens: manual; -epub-hyphens: manual; }
+
+/* --- illustrations --- */
+figure.bb-figure { margin: 1.25em auto; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+figure.bb-figure img { max-width: 100%; max-height: 85vh; height: auto; }
+figure.bb-figure-narrow img { max-width: 70%; }
+figure.bb-vignette img { max-width: 60%; }
+figure.bb-figure figcaption { font-size: 0.85em; font-style: italic; color: #444; margin-top: 0.4em; text-indent: 0; text-align: center; }
+figure.bb-figure-full { margin: 0; }
+
+/* --- front and back matter --- */
+.bb-cover-page { margin: 0; padding: 0; text-align: center; }
+.bb-cover img { max-width: 100%; max-height: 100vh; }
+section.bb-title-page { text-align: center; padding-top: 4em; }
+section.bb-title-page p { text-indent: 0; text-align: center; }
+.bb-title-collection { font-family: "Mulish", sans-serif; font-weight: 700; letter-spacing: 0.25em; font-size: 0.75em; color: #9a7a34; text-transform: uppercase; margin-bottom: 3em; }
+.bb-title-author { font-size: 1.3em; margin-bottom: 0.5em; }
+h1.bb-title-main { font-weight: 600; font-size: 2.2em; line-height: 1.15; margin: 0 0 2em; text-align: center; text-indent: 0; }
+.bb-title-translator, .bb-title-illus { font-size: 0.95em; margin-bottom: 1.2em; }
+.bb-title-imprint { font-family: "Mulish", sans-serif; font-size: 0.85em; letter-spacing: 0.1em; margin-top: 4em; }
+h1.bb-front-heading { font-weight: 300; font-size: 1.6em; text-align: center; margin: 2em 0 1.25em; }
+.bb-front p { text-indent: 0; margin-bottom: 0.75em; text-align: left; }
+.bb-edition-page p { font-size: 0.85em; }
+.bb-author-portrait { text-align: center; margin: 0 auto 1.5em; }
+.bb-author-portrait img { max-width: 60%; height: auto; }
+.bb-author-portrait figcaption { font-size: 0.8em; font-style: italic; color: #555; margin-top: 0.4em; }
+.bb-author-page p { text-indent: 1.5em; text-align: left; margin-bottom: 0; }
+ol.bb-contents-list { list-style: none; padding: 0; margin: 0; }
+ol.bb-contents-list li { margin: 0 0 0.45em; }
+ol.bb-contents-list a { color: inherit; text-decoration: none; }
+.bb-colophon-page p { text-align: center; font-size: 0.85em; }
+
+/* Jamie Leigh essay (shared BB back matter) */
+.bb-essay p { text-indent: 0; margin: 0.8em 0; }
+.bb-essay-byline { text-align: center; font-style: italic; margin: 0 0 1.5em; }
+.bb-contributor-photo { text-align: center; margin: 2em auto 1em; page-break-inside: avoid; break-inside: avoid; }
+.bb-contributor-photo img { max-width: 50%; max-height: 20em; height: auto; }
+
+
+/* notes, verse, part and book pages */
+a.bb-noteref { font-size: 0.7em; vertical-align: super; line-height: 0; text-decoration: none; }
+aside.bb-footnote { margin-top: 2em; border-top: 0.5px solid #999; padding-top: 0.5em; font-size: 0.85em; }
+aside.bb-footnote p { text-indent: 0; }
+.bb-title-subtitle { font-style: italic; font-size: 1em; margin: -1.2em 0 2em; }
+div.bb-verse.bb-foreign p.bb-stanza { font-style: italic; }
+div.bb-poem { margin: 1em 0 1em 1.5em; }
+div.bb-poem p.bb-stanza { text-indent: 0; text-align: left; margin: 0 0 1em; hyphens: none; -epub-hyphens: none; }
+span.bb-indent { display: inline-block; width: 2em; }
+p.bb-centered { text-align: center; text-indent: 0; }
+h2.bb-subhead { font-size: 1.05em; font-weight: normal; font-variant: small-caps; letter-spacing: .04em; text-align: center; margin: 2.2em 0 1.2em; line-height: 1.45; }
+div.bb-epigraph { margin: 0 0 1.5em 35%; font-size: 0.9em; font-style: italic; }
+div.bb-epigraph p { text-indent: 0; text-align: left; }
+div.bb-letter { margin: 0.8em 0 0.8em 1.5em; }
+div.bb-letter p.bb-sig { text-align: right; }
+section.bb-division { text-align: center; padding-top: 25vh; }
+section.bb-division p.bb-division-label { font-family: "Spectral SC", "Spectral", Georgia, serif; font-weight: 400; font-size: 1.1em; letter-spacing: 0.12em; color: #666; text-indent: 0; text-align: center; margin: 0 0 0.75em; }
+section.bb-division h1 { font-family: "Spectral", Georgia, serif; font-weight: 300; font-size: 1.9em; line-height: 1.2; margin: 0; text-align: center; }
+section.bb-division.bb-part h1 { font-size: 2.3em; }
+p.bb-signature { text-align: right; text-indent: 0; margin-top: 1em; }
+ol.bb-contents-list ol { list-style: none; margin: 0.2em 0 0.4em 1.2em; padding: 0; }
+span.bb-speaker { font-variant: small-caps; letter-spacing: 0.04em; font-weight: 400; }
+p.bb-direction { text-indent: 0; margin: 0.6em 0 0.6em 1.5em; font-style: italic; }
+div.bb-epic { margin: 1em 0 1.2em 0.5em; }
+div.bb-epic p.bb-vline { text-indent: -1.5em; padding-left: 1.5em; margin: 0; text-align: left; hyphens: none; -epub-hyphens: none; }
+div.bb-epic p.bb-vgap { margin: 0 0 0.9em; }
+span.bb-vnum { float: right; font-family: "Mulish", sans-serif; font-size: 0.62em; color: #888; margin-left: 0.8em; text-indent: 0; }
+p.bb-territory { font-family: "Mulish", sans-serif; font-weight: 700; text-indent: 0; color: #8a2d1c; }
+p.bb-bverse { text-indent: 0; margin: 0 0 0.25em; }
+sup.bb-vno { font-family: "Mulish", sans-serif; font-size: 0.62em; color: #6b6b6b; vertical-align: super; line-height: 0; }
+h2.bb-bchapter { font-family: "Mulish", sans-serif; font-size: 0.85em; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; text-align: center; margin: 1.6em 0 0.8em; page-break-after: avoid; break-after: avoid; }
+div.bb-epic p.bb-vline.bb-ind3 { padding-left: 6em; }
+span.bb-spaced { letter-spacing: 0.12em; }
+figure.bb-portrait { text-align: center; margin: 0 auto 1.5em; }
+figure.bb-portrait img { max-width: 100%; max-height: 70vh; height: auto; }
+
+h2.bb-subhead { font-size: 1.05em; font-weight: 600; text-align: left; text-indent: 0; margin: 1.8em 0 0.6em; line-height: 1.35; page-break-after: avoid; break-after: avoid; }
+h3.bb-subhead2 { font-size: 0.95em; font-style: italic; font-weight: 400; text-align: left; text-indent: 0; margin: 1.3em 0 0.5em; line-height: 1.35; page-break-after: avoid; break-after: avoid; }
+
+section.bb-title-page, section.bb-title-page * { overflow-wrap: break-word; }
+h1.bb-title-main { font-size: min(2.2em, 10vw); }
+.bb-title-collection { letter-spacing: min(0.25em, 1vw); }
+
+span.bb-nw { white-space: nowrap; }

@@ -55,7 +55,7 @@ _lang = (re.search(r'<dc:language>([a-z]{2})', ''.join(t for n, t in txt.items()
 if _lang and _lang != 'fr':
     for n, t in xh.items():
         if re.search(r'bb-(credits|edition|author|colophon)', n):
-            m = re.search(r'\w[ \u00a0\u202f]+[;:!?]', strip(t))
+            m = re.search(r'\w[ \u00a0\u202f]+[;:!?]', re.sub(r'<[^>]+>', '', t.split('<body', 1)[-1]))
             if m: F('FRONTPUNCT', f'{n}: {m.group(0)!r}')
 # CAPTION
 for n, t in xh.items():
