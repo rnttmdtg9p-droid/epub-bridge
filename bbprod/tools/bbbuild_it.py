@@ -148,7 +148,10 @@ def page(title,body,cls='bb-front',extra_css=''):
 </body>
 </html>
 '''
+def _frontpunct(t):  # Italian typography: no space before ; : ! ? (catalog strings bring French spacing)
+    return re.sub(r'>[^<]+<', lambda m: re.sub(r'[ \u00a0\u202f]+([;:!?])', r'\1', m.group(0)), t)
 def doc(id_,fn,content,props=None):
+    if fn.startswith(('bb-credits','bb-edition','bb-author','bb-colophon')): content=_frontpunct(content)
     open(os.path.join(O,'text',fn),'w').write(content); add(id_,'text/'+fn,'application/xhtml+xml',props); spine.append(id_)
 
 # ---------- 2. BB front matter ----------
