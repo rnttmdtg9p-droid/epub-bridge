@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bbprod stage: hand a finished book to the Delivery thread (replaces rel_*.sh). Run in the book dir after finish.sh.
 usage: stage LANG NNN FILE.epub "Title — Author" "Title Font / Author Font" OWNER [--rebuild] [--isbn "978-0-00-000000-2 (provvisorio)"] [--territory "US only"]
-Refuses unless the release gate passes. Writes to /mnt/project-files/production/outbox/LANG/:
+Refuses unless the release gate passes (incl. cover/plan.json from tools/covplan.py; --rebuild skips cover rotation + fonts). Writes to /mnt/project-files/production/outbox/LANG/:
   FILE.epub, covers/NNN.jpg, NNN.release.json   and appends the font pair to production/usedfonts_LANG.txt,
   a thumbnail to production/recent_covers/LANG/ (last 12 kept), and marks the queue row built.
 """
@@ -17,7 +17,7 @@ DEF_ISBN = {'it': '978-0-00-000000-2 (provvisorio)', 'es': '978-0-00-000000-2 (p
             'en': '978-0-00-000000-2', 'de': '978-0-00-000000-2 (vorläufig)'}
 ISBN = ISBN or DEF_ISBN.get(L, '978-0-00-000000-2')
 r = subprocess.run([sys.executable, os.path.join(BIN, 'gate'), F, '--book', 'book.json', '--cover', 'cover/cover.jpg',
-                    '--covers-dir', f'{P}/recent_covers/{L}'] + ([] if REBUILD else ['--fonts', FP,
+                    '--covers-dir', f'{P}/recent_covers/{L}'] + ([] if REBUILD else ['--plan', 'cover/plan.json', '--lang', L, '--fonts', FP,
                     '--usedfonts', f'{P}/usedfonts_*.txt,/mnt/project-files/*/usedfonts_*.txt,/mnt/project-files/english-toolkit/usedfonts_*.txt']),
                    capture_output=True, text=True)
 print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr)

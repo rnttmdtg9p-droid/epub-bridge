@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bbprod release gate: checks every defect class that has reached Alex's drives before. Run AFTER the language QA
 (bbqa_*.py) and epubcheck; release only on exit 0.
-usage: gate BOOK.epub [--book book.json] [--cover cover.jpg --covers-dir DIR] [--fonts "Title Font / Author Font" --usedfonts F]
+usage: gate BOOK.epub [--book book.json] [--cover cover.jpg --covers-dir DIR] [--plan cover/plan.json --lang it] [--fonts "Title Font / Author Font" --usedfonts F]
 Rules (code: origin):
   MARK      leftover build markers @@N.., §X§, {{, TODO, XXX            (13 Italian books 12-14 sweep)
   ENGINE    image-engine names in any text (FLUX, Krea, Kontext, gpt-image, DALL, Midjourney, OpenAI, Stable Diffusion) (Alex 10-14)
@@ -15,7 +15,9 @@ Rules (code: origin):
   BOM       U+FEFF / U+2060 anywhere                                       (review-334)
   JUSTIFY   text-align: justify in any css                                (Alex 11-26)
   FONTPAIR  title/author font pair already in usedfonts                   (Alex 12-02)
-  COVERSIM  cover too close to one of the last 5 covers (colour layout)   (Alex 11-17, 12-12, 12-13)
+  COVERSIM  cover too close to one of the last 8 covers (colour layout)   (Alex 11-17, 12-12, 12-13, 12-14)
+  COVERPALE pale cream/white ground while 1+ of the last 4 covers also has one (Alex 12-14 18:34)
+  COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
 """
@@ -26,7 +28,7 @@ def opt(n, d=None):
     if n in args:
         i = args.index(n); v = args[i + 1]; del args[i:i + 2]; return v
     return d
-BOOKJ = opt('--book'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts')
+BOOKJ = opt('--book'); PLAN = opt('--plan'); PLANG = opt('--lang'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts')
 STRICT = '--strict' in args; args = [a for a in args if not a.startswith('--')]
 EPUB = args[0]
 fails, warns = [], []
@@ -117,11 +119,23 @@ if COVER:
     if L < 0.35: F('COVERDARK', f'mean lightness {L:.2f}')
     if CDIR:
         mine = sig(COVER); others = sorted(glob.glob(os.path.join(CDIR, '*.jpg')), key=os.path.getmtime)
-        others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER)][-5:]
+        others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER)][-8:]
         for o in others:
             d = sum(abs(a - b) for a, b in zip(mine, sig(o))) / len(mine)
-            if d < 18: F('COVERSIM', f'colour layout within {d:.0f} of {os.path.basename(o)}')
-            elif d < 28: W('COVERSIM', f'close to {os.path.basename(o)} ({d:.0f})')
+            if d < 22: F('COVERSIM', f'colour layout within {d:.0f} of {os.path.basename(o)}')
+            elif d < 32: W('COVERSIM', f'close to {os.path.basename(o)} ({d:.0f})')
+        def pale(p):   # dominant ground = border strip (outer 6%) light and unsaturated
+            im = Image.open(p).convert('HSV').resize((60, 90)); px = list(im.getdata())
+            edge = [px[y * 60 + x] for y in range(90) for x in range(60) if x < 4 or x > 55 or y < 5 or y > 84]
+            return sum(1 for h, s, v in edge if v > 215 and s < 40) / len(edge) > 0.4
+        if pale(COVER) and any(pale(o) for o in others[-4:]):
+            F('COVERPALE', 'cream/white ground again: ' + ', '.join(os.path.basename(o) for o in others[-4:] if pale(o)))
+if PLAN is not None or PLANG:
+    import subprocess
+    if not PLAN or not os.path.exists(PLAN): F('COVERPLAN', 'no cover/plan.json (run tools/covplan.py plan LANG NNN before making the art)')
+    else:
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'covplan.py'), 'check', PLANG, PLAN], capture_output=True, text=True)
+        if r.returncode: F('COVERPLAN', r.stdout.strip().replace('\n', '; '))
 for w in warns: print('WARN', w)
 for f in fails: print('FAIL', f)
 json.dump({'fails': fails, 'warns': warns}, open(re.sub(r'\.epub$', '', EPUB) + '.gate.json', 'w'), ensure_ascii=False, indent=1)

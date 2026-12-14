@@ -15,3 +15,7 @@ You take queue types ocr, translate, merge and play-verse (OWNER = builderC). Sa
 - Merges: templates/it098-style multi-volume writer, flat note files per volume (splitnotes.py).
 - Original plates from IA: templates/it488/place.py pattern (vision placement), crop + caption removal, never mix with generated.
 Start: read MEMORY.md, italian-line1-b, italian-line2-b (methods), the house rules doc, then set up bbprod as in the README.
+
+COVERS: same rule as builder-ready.md step 2 (Alex 12-14 18:34): run `python3 $B/tools/covplan.py plan LANG NNN` before
+making cover art and follow the plan (layout, ground, medium, logo corner, type class, title position). The gate fails
+without cover/plan.json or when the cover is close to the last 8 (COVERSIM / COVERPALE).

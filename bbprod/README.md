@@ -50,3 +50,11 @@ production/patches/. The Delivery+QA thread merges it, runs regress/run.sh, comm
 - pgplay_it.py = Sonnet's in-place converter; pgplay_blocks_it.py = line 2's blocks.json converter.
 - Per-book templates worth copying: templates/ (it209 translation writer, it402 seg/write, it488 IA plate placement,
   it479/it484 writers, ocr_mn18 scan-play pipeline, cfgs/ for gwrite).
+
+## Cover variety (Alex 2026-12-14 18:34)
+`tools/covplan.py plan LANG NNN` reserves a cover rotation (layout x ground x medium x logo position x type class x
+title position) in production/cover_plans/LANG.jsonl and writes cover/plan.json + a cover_en.py spec skeleton.
+Rules: layout and medium not in the last 4, ground not in the last 3, at most 1 pale ground in 4, logo corner not in
+the last 2 (top-centre at most once in 5), type class and title position not in the last 2. The gate checks the plan
+(COVERPLAN), the last 8 thumbnails (COVERSIM) and pale-ground streaks (COVERPALE). `covplan.py seed` records covers
+made outside the planner (old lines).
