@@ -71,6 +71,11 @@ def lock(L):
 
 
 def violations(plan, hist):
+    # compare only with plans reserved BEFORE this one (log order; ts fallback), so a later reservation by another
+    # builder can't fail an already-valid plan at gate time (race seen on it 085/423, 2026-12-14)
+    own = [i for i, x in enumerate(hist) if x.get('nnn') == plan.get('nnn') and x.get('ts') == plan.get('ts')]
+    if own and plan.get('ts'): hist = hist[:own[-1]]
+    elif plan.get('ts'): hist = [x for x in hist if not x.get('ts') or x['ts'] < plan['ts']]
     h = [x for x in hist if x.get('nnn') != plan.get('nnn')]
     last = lambda k, n: [x.get(k) for x in h[-n:]]
     v = []
