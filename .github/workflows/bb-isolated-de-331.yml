@@ -76,10 +76,10 @@ jobs:
            def save():
             subprocess.run(['openssl','cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out','tmp.enc','public.crt'],input=dump(evidence),check=True)
             os.replace('tmp.enc','out/result.cms')
-           for j,section in enumerate(data,1):
+           for j,section in enumerate(data[3:],4):
             rows={f'{j}.{i}':v for i,v in enumerate(section,1)}
             prompt='Translate this complete section of F. M. Dostoevsky’s 1877 story The Dream of a Ridiculous Man from Russian into literary German. Preserve every sentence, repetitions, narrative hesitations, dialogue, imagery and paragraph boundaries. Do not condense, explain, censor or add material. Use German quotation marks and consistent terminology. Return only a valid JSON object with precisely the same keys in order and one full German string per key. No markdown. Section '+str(j)+' of 5.\n'+dump(rows).decode()
-            payload=dump(dict(model=model,max_tokens=12000,messages=[dict(role='user',content=prompt)]))
+            payload=dump(dict(model=model,max_tokens=32000,messages=[dict(role='user',content=prompt)]))
             req=u.Request('https://api.anthropic.com/v1/messages',data=payload,headers=headers)
             try:
              with u.urlopen(req,timeout=300)as res:raw=res.read()
