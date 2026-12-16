@@ -1,0 +1,142 @@
+name: Isolated translation check
+on:
+  push:
+    branches: ['bb-de019-part2-ch2-20261216']
+    paths: ['.github/workflows/bb-de019-part2-ch2.yml']
+permissions: {}
+jobs:
+  translate:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Verify public source and translate to encrypted output
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          python3 -u - <<'PY'
+          import html,re,json,hashlib
+          def parse(raw):
+           b=raw.split('<div class="indent">',1)[1].split('<div class="mw-heading mw-heading2"><h2 id="Примечания',1)[0].split('<div class="references-small"',1)[0]
+           b=re.sub(r'<sup\b[^>]*>.*?</sup>','',b,flags=re.S)
+           b=re.sub(r'<div (?:class="align-right"|style="text-align: center;")>(.*?)</div>',r'<p>\1</p>',b,flags=re.S)
+           out=[]
+           for tag,s in re.findall(r'<(p|h2|h3)(?: [^>]*)?>(.*?)</\1>',b,re.S):
+            v='\n'.join(' '.join(html.unescape(re.sub('<[^>]+>','',line)).split())for line in re.split(r'<br\s*/?>',s))
+            if v.strip():out.append(v.strip())
+           batches=[[]]
+           for v in out:
+            if sum(map(len,batches[-1]))+len(v)>8800:batches.append([])
+            batches[-1].append(v)
+           return batches
+          def dump(x):return json.dumps(x,ensure_ascii=False,separators=(',',':')).encode()
+          def sha(x):return hashlib.sha256(x).hexdigest()
+          import os,urllib.request as u,urllib.parse as url,subprocess,sys,time
+          from pathlib import Path
+          def fail(code):
+           print(code,flush=True)
+           sys.exit(1)
+          def translate():
+           key=os.environ.pop('ANTHROPIC_API_KEY','').strip()
+           ws=os.environ.pop('ANTHROPIC_WORKSPACE_ID','').strip()
+           if not key:fail('NO_ANTHROPIC_SECRET')
+           headers={'x-api-key':key,'anthropic-version':'2023-06-01','content-type':'application/json'}
+           if ws: headers['anthropic-workspace-id']=ws
+           digest='749d35ffe6587fd4a5cf53fe71f0e7febb68b4e448f838c1e7558f91a00f1000'
+           origin='https://ru.wikisource.org/wiki/'+url.quote('Бесы_(Достоевский)/Часть_2/Глава_2',safe='()_/')
+           for addr in [origin,'https://ru.wikisource.org/w/index.php?oldid=5624815']:
+            try:
+             data=parse(u.urlopen(u.Request(addr,headers={'User-Agent':'EditorialSourceCheck/1.0 (https://github.com/rnttmdtg9p-droid/epub-bridge)'}),timeout=35).read().decode())
+             if sha(dump(data))==digest:break
+             print('Source digest mismatch')
+            except u.HTTPError as e:print('Source HTTP',e.code)
+            except Exception:print('Source retrieval unavailable')
+           else:fail('NO_VERIFIED_SOURCE')
+           print('Source verified',flush=True)
+           Path('public.crt').write_text("""-----BEGIN CERTIFICATE-----
+          MIIECTCCAnGgAwIBAgIUcvyiPgygQviasZv4th5I7qix8HswDQYJKoZIhvcNAQEL
+          BQAwFDESMBAGA1UEAwwJcmVjaXBpZW50MB4XDTI2MTIxNjIxMzUwNVoXDTI2MTIx
+          OTIxMzUwNVowFDESMBAGA1UEAwwJcmVjaXBpZW50MIIBojANBgkqhkiG9w0BAQEF
+          AAOCAY8AMIIBigKCAYEA4ovBBB+O4oSkKLmZPfIPquqCz3agmgCTlPDtSX2i/7++
+          3vaa5gRpS81KHaar93luR+vqCpIMv2SCDpp64Ir0reXV7TVaQj2/9n7RHfNZEERR
+          j9yU8yKqFrmm3Qd+9Y0qNPd9L/tK10TVPOf+ODX+jUZRMou3Uq9THAJVYpt63z3T
+          8R42vtrG1aJaBWsChLeWv21rmWKDYm9tgFIIOwAJmYeJZ3rpIPM9HRaKrGsqawx1
+          iRqrsr/wNEH4nbamnsU1m74NhNxUCktXV5X8Kz4sDPTWFHbbUk2p3Fc/2oUSLL4/
+          9i/t7g3GFEdiTtbYJgA8XeaYpIvOR6e6s3Vg/3uSNXkgFCDTOqHVRZdQM2OqvwkN
+          i7U6wHPAAdHA2pT4FwQs5v2xRjFohnxMTK9ISFeLXnUSlA09sb4cDna70oJbvCpW
+          AwkPZUudlqgujS+7UciGLkc1T+NdVWiNTGgqDAGeyPKHCTeJGELhm7R3Dq4F2fpe
+          De/tNG9MkRjBAlb3D0JNAgMBAAGjUzBRMB0GA1UdDgQWBBST2pPPTAZ27sL7lT0o
+          W7mTSx8jqjAfBgNVHSMEGDAWgBST2pPPTAZ27sL7lT0oW7mTSx8jqjAPBgNVHRMB
+          Af8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBd7ydjVVL3UzKHvb0I9kruET7J
+          9oLwDIDTcDIg3eOvMd8920VfbpjlVr0u7HNNwaoJl76lRKz9zLBkIcgT7yY1sz+G
+          DTHGAZaXPl/iRCwF0jyjMkfhCTzfZPiaSqodabM7qWCGJsEbjlX1zTlXkjFNfQJX
+          285N0XacafTmwdDk0FAqQ3q8OKjdZT11ArRGcM73W6irOLo+mmtm9+jYGLffCVJW
+          LMeqBWLT1KEEtF1wxlLogutfEDaSY9WSgBAeffZpFuqWhT10xVIoTrGplTam/wm0
+          Yoa3K6BqyUJ7DgwE1+RrlD2hH6Td3FUo8imLsFrinfyepoKT61F6rXHU8O8rqyv7
+          51XIrkG7rIlyfQyKrxeTPzUgyvY/OTld2lox4m5Pn/O+WZIeUYTo4tMZr1BfS15V
+          XpxiDxD7wrmoV4zCq/5hwf5LF0iDZmyY4JRH1rZ00HiF+e+DbLz5nWZVbEzfsAEK
+          baOB79Jn9vqYIRQNxl1vwWCFbw3NtUY/Slwd/xg=
+          -----END CERTIFICATE-----
+          """)
+           Path('out').mkdir(exist_ok=True)
+           model='claude-sonnet-5-5'
+           evidence={'source':addr,'source_sha256':digest,'units':[]}
+           def save():
+            subprocess.run(['openssl','cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out','tmp.enc','public.crt'],input=dump(evidence),check=True)
+            os.replace('tmp.enc','out/result.cms')
+           def one(j,section):
+            rows={f'{j}.{i}':v for i,v in enumerate(section,1)}
+            prompt='Translate this complete section of F. M. Dostoevsky’s novel Demons, Part II chapter 2 from Russian into literary German. Preserve every sentence, repetitions, narrative hesitations, dialogue, imagery and paragraph boundaries. Do not condense, explain, censor or add material. Use German quotation marks and consistent terminology. Return only a valid JSON object with precisely the same keys in order and one full German string per key. No markdown. Verify all '+str(len(rows))+' IDs before answering. Use German typographic quotation marks in dialogue. Section '+str(j)+' of 6. Preserve French phrases, verse line breaks and Roman numbering. Use Stepan Trofimowitsch Werchowenski and Warwara Petrowna consistently.\n'+dump(rows).decode()
+            payload=dump(dict(model=model,max_tokens=32000,messages=[dict(role='user',content=prompt)]))
+            req=u.Request('https://api.anthropic.com/v1/messages',data=payload,headers=headers)
+            try:
+             with u.urlopen(req,timeout=300)as res:raw=res.read()
+            except u.HTTPError as e:
+             print('Anthropic HTTP',e.code,flush=True)
+             try:
+              msg=json.loads(e.read())['error']['message'].lower()
+              for hint in ('credit balance','model','rate limit','invalid x-api-key','permission','billing','not found','workspace','overloaded'):
+               if hint in msg: print('Category:',hint)
+             except Exception:pass
+             fail('REQUEST_FAILED')
+            reply=json.loads(raw);reply['content']=[c for c in reply['content'] if c['type']=='text']
+            record={'index':j,'request_sha256':sha(payload),'response_sha256':sha(raw),'response':reply}
+            if reply.get('stop_reason')!='end_turn':fail('INCOMPLETE')
+            result=''.join(v['text'] for v in reply['content'] if v['type']=='text').strip()
+            try:
+             obj=json.loads(re.sub(r'^...json\s*|\s*...$','',result) if result.startswith(chr(96)*3) else result)
+             if set(obj)!=set(rows) or not all(isinstance(v,str) and v.strip() for v in obj.values()):raise ValueError()
+             record['rows']={i:obj[i] for i in rows}
+            except Exception:print('Needs local alignment',j)
+            del record['response']
+            record['response']={k:reply[k] for k in ('id','stop_reason','model')}
+            return record
+           from concurrent.futures import ThreadPoolExecutor,as_completed
+           bad=False
+           with ThreadPoolExecutor(max_workers=2) as pool:
+            tasks={pool.submit(one,j,s):j for j,s in enumerate(data,1)}
+            for f in as_completed(tasks):
+             try:record=f.result()
+             except (Exception,SystemExit) as exc:
+              bad=True
+              print('Failed',tasks[f],type(exc).__name__)
+              continue
+             if not record.get('rows'):bad=True
+             evidence['units'].append(record)
+             evidence['units'].sort(key=lambda e:e['index'])
+             save()
+             print('Provider response saved',tasks[f],flush=True)
+           if bad:fail('INCOMPLETE')
+          try:translate()
+          except Exception as e:fail('STOPPED '+type(e).__name__)
+          PY
+      - name: Keep encrypted receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-result
+          path: out/result.cms
+          retention-days: 1
+          if-no-files-found: ignore
+
