@@ -87,7 +87,7 @@ jobs:
             os.replace('tmp.enc','out/result.cms')
            def one(j,section):
             rows={f'{j}.{i}':v for i,v in enumerate(section,1)}
-            prompt='Translate this complete section of F. M. Dostoevsky’s novel Demons, Part I chapter 5 from Russian into literary German. Preserve every sentence, repetitions, narrative hesitations, dialogue, imagery and paragraph boundaries. Do not condense, explain, censor or add material. Use German quotation marks and consistent terminology. Return only a valid JSON object with precisely the same keys in order and one full German string per key. No markdown. Section '+str(j)+' of 11. Preserve French phrases, verse line breaks and Roman numbering. Use Stepan Trofimowitsch Werchowenski and Warwara Petrowna consistently.\n'+dump(rows).decode()
+            prompt='Translate this complete section of F. M. Dostoevsky’s novel Demons, Part I chapter 5 from Russian into literary German. Preserve every sentence, repetitions, narrative hesitations, dialogue, imagery and paragraph boundaries. Do not condense, explain, censor or add material. Use German quotation marks and consistent terminology. Return only a valid JSON object with precisely the same keys in order and one full German string per key. No markdown. Check all 40 IDs before responding. Escape all ASCII quotation marks in JSON strings, using German typographic quotation marks for dialogue. Section '+str(j)+' of 11. Preserve French phrases, verse line breaks and Roman numbering. Use Stepan Trofimowitsch Werchowenski and Warwara Petrowna consistently.\n'+dump(rows).decode()
             payload=dump(dict(model=model,max_tokens=32000,messages=[dict(role='user',content=prompt)]))
             req=u.Request('https://api.anthropic.com/v1/messages',data=payload,headers=headers)
             try:
@@ -106,8 +106,8 @@ jobs:
             result=''.join(v['text'] for v in reply['content'] if v['type']=='text').strip()
             try:
              obj=json.loads(re.sub(r'^...json\s*|\s*...$','',result) if result.startswith(chr(96)*3) else result)
-             if list(obj)!=list(rows) or not all(isinstance(v,str) and v.strip() for v in obj.values()):raise ValueError()
-             record['rows']=obj
+             if set(obj)!=set(rows) or not all(isinstance(v,str) and v.strip() for v in obj.values()):raise ValueError()
+             record['rows']={i:obj[i] for i in rows}
             except Exception:print('Needs local alignment',j)
             del record['response']
             record['response']={k:reply[k] for k in ('id','stop_reason','model')}
@@ -115,7 +115,7 @@ jobs:
            from concurrent.futures import ThreadPoolExecutor,as_completed
            bad=False
            with ThreadPoolExecutor(max_workers=2) as pool:
-            tasks={pool.submit(one,j,s):j for j,s in enumerate(data,1)}
+            tasks={pool.submit(one,j,s):j for j,s in enumerate(data,1) if j==8}
             for f in as_completed(tasks):
              try:record=f.result()
              except (Exception,SystemExit) as exc:
