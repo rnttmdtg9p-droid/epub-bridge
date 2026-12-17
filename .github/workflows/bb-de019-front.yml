@@ -1,0 +1,142 @@
+name: Isolated translation check
+on:
+  push:
+    branches: ['bb-de019-front-20261216']
+    paths: ['.github/workflows/bb-de019-front.yml']
+permissions: {}
+jobs:
+  translate:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify public source and translate to encrypted output
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          python3 -u - <<'PY'
+          import html,re,json,hashlib
+          def parse(raw):
+           assert 'wgRevisionId":5616958' in raw
+           def clean(t):
+            t=re.sub(r'<sup[^>]*>.*?</sup>', '',t,flags=re.S)
+            return ' '.join(html.unescape(re.sub(r'<[^>]+>', '',t)).split())
+           out=[]
+           for item in raw.split('<div class="epigraph2"')[1:]:
+            t,credit=item.split('<div class="align-right">',1)
+            t=t.split('>',1)[1].split('<style')[0]
+            out.extend([clean(x) for x in re.split('<br */?>',t)]+[clean(credit.split('</div>')[0])])
+           assert len(out)==12 and all(out)
+           return [out]
+          def dump(x):return json.dumps(x,ensure_ascii=False,separators=(',',':')).encode()
+          def sha(x):return hashlib.sha256(x).hexdigest()
+          import os,urllib.request as u,urllib.parse as url,subprocess,sys,time
+          from pathlib import Path
+          def fail(code):
+           print(code,flush=True)
+           sys.exit(1)
+          def translate():
+           key=os.environ.pop('ANTHROPIC_API_KEY','').strip()
+           ws=os.environ.pop('ANTHROPIC_WORKSPACE_ID','').strip()
+           if not key:fail('NO_ANTHROPIC_SECRET')
+           headers={'x-api-key':key,'anthropic-version':'2023-06-01','content-type':'application/json'}
+           if ws: headers['anthropic-workspace-id']=ws
+           digest='12a53888510dcc44135ad6b3e32cbaf1fe6cfbf1cb17babfaaf810fbd5886104'
+           origin='https://ru.wikisource.org/wiki/%D0%91%D0%B5%D1%81%D1%8B_(%D0%94%D0%BE%D1%81%D1%82%D0%BE%D0%B5%D0%B2%D1%81%D0%BA%D0%B8%D0%B9)'
+           for addr in [origin,'https://ru.wikisource.org/w/index.php?oldid=5616958']:
+            try:
+             data=parse(u.urlopen(u.Request(addr,headers={'User-Agent':'EditorialSourceCheck/1.0 (https://github.com/rnttmdtg9p-droid/epub-bridge)'}),timeout=35).read().decode())
+             if sha(dump(data))==digest:break
+             print('Source digest mismatch')
+            except u.HTTPError as e:print('Source HTTP',e.code)
+            except Exception:print('Source retrieval unavailable')
+           else:fail('NO_VERIFIED_SOURCE')
+           print('Source verified',flush=True)
+           Path('public.crt').write_text("""-----BEGIN CERTIFICATE-----
+          MIIEHzCCAoegAwIBAgIUULdHdggOUZofnc1NJYIG27gA5HQwDQYJKoZIhvcNAQEL
+          BQAwHzEdMBsGA1UEAwwUQkIgZW5jcnlwdGVkIGhhbmRvZmYwHhcNMjYxMjE3MDI0
+          NTE3WhcNMjYxMjIwMDI0NTE3WjAfMR0wGwYDVQQDDBRCQiBlbmNyeXB0ZWQgaGFu
+          ZG9mZjCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAPVocWSMHaxNVFvg
+          ph1QzeHfCPR1C9YPgsr+oMATR1S9qGjC+bc8igAuqH6uiRDt9zpnha7c0TyRmSZf
+          4m9NAchULN78VPa/afHqom4jqY7XAHl1oPR3Wr6oZS1FHlF+jF9a9BBm5Tf7Xh6H
+          48SUeOkQ/vVmvZt/Nc9wcQV41ChGJQMKXBXvVAmj4j2w//vpDQcPenZK03rlzpM5
+          Pw9NNhH/c2Ecy+iemWi+HCxt3zY79e5lvA8xbt4P9PP5XnY+2+/5bC9RQ3ZUK2Eo
+          VnuvoYaRViO3lWMdJfp3Kv3ad1RgMswAUIhVSqZh5R4rAoimEo6wgRjSxUacOcYC
+          0yi8ELUMH6hCRDuGDHnERxg/buWGzfneMJPM9m8H++5jW3UnxE5Jn2dveyZum7sa
+          HQl6N1jGBJdG692LQsSyTbAfEUWZRXUvFVSD3DVA1QuUEGh4781jVmkclNMzW6jn
+          ivLlfRe89shKU78VqAoOtPiSYbVie4648E/ouVVI3nP4++YqQQIDAQABo1MwUTAd
+          BgNVHQ4EFgQUYLz4tNeEg7fyX5+aDGPBl4gm0W0wHwYDVR0jBBgwFoAUYLz4tNeE
+          g7fyX5+aDGPBl4gm0W0wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AYEAvHqN22PU3C9Ydvs+ta5qnVWA0u4aV1rJi38nsNiXMu//pvfUblXgdj4SpJHn
+          8ZYGDLUtpz8teDkDHlLQBlWdzjaQKHeUZj4nd1ybe8sbfcxkO6QIrTthWKiKduQL
+          SVUCLJl2s1cY65bMH3aBo8Ad216j6oIUdunbXZGcPyyUfPnEdhhsMasYSsT7Ljg2
+          Y0XPQDrcAqbVZFZmZdurNcRqRk9mBocMxNETmPTOmPiWxKjGh1jiCTM0ILGH7J1n
+          Qs6zd3HLQd0wtY7D3A4dYNJERQDLLYo6u8Sl0TDOW/22NGEszFCwJYZjDtTYo9+4
+          1xeLqqm+G2zi2Rr87M85hWlbyyiJMVucxXobfu+7LyayzSa4kakO6bwU9YQHN/wU
+          7NmN84NCf+B6KWzMkyoZXf7dEXvOYtvr8fGJ6o0e/tQmX7+kc4T2di43SE1De7TC
+          AvgfNQ0S0GMISW7CR9pWcVHE7lZgXHdaZ3ESVUKTyjDk5fDCC92GL6MgI1mkOof1
+          dHAN
+          -----END CERTIFICATE-----
+          """)
+           Path('out').mkdir(exist_ok=True)
+           model='claude-sonnet-5-5'
+           evidence={'source':addr,'source_sha256':digest,'units':[]}
+           def save():
+            subprocess.run(['openssl','cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out','tmp.enc','public.crt'],input=dump(evidence),check=True)
+            os.replace('tmp.enc','out/result.cms')
+           def one(j,section):
+            rows={f'{j}.{i}':v for i,v in enumerate(section,1)}
+            prompt='Translate two prefatory quotations from Russian into literary German, preserving all 12 ordered row IDs. Rows 1–9 inclusive are verse, one line per key including an unchanged line of dots, followed by a credit at 10. Row 11 is an entire scriptural quotation. Translate directly from the supplied Russian witness and retain its entire meaning and register. Row 12 gives its attribution, preserve the Roman chapter number and verse range. Do not use any existing German translation. Return only JSON of the same keys in order, each value a full German string. No added quotes, labels, notes or markdown.\n'+dump(rows).decode()
+            payload=dump(dict(model=model,max_tokens=32000,messages=[dict(role='user',content=prompt)]))
+            req=u.Request('https://api.anthropic.com/v1/messages',data=payload,headers=headers)
+            try:
+             with u.urlopen(req,timeout=300)as res:raw=res.read()
+            except u.HTTPError as e:
+             print('Anthropic HTTP',e.code,flush=True)
+             try:
+              msg=json.loads(e.read())['error']['message'].lower()
+              for hint in ('credit balance','model','rate limit','invalid x-api-key','permission','billing','not found','workspace','overloaded'):
+               if hint in msg: print('Category:',hint)
+             except Exception:pass
+             fail('REQUEST_FAILED')
+            reply=json.loads(raw);reply['content']=[c for c in reply['content'] if c['type']=='text']
+            record={'index':j,'request_sha256':sha(payload),'response_sha256':sha(raw),'response':reply}
+            if reply.get('stop_reason')!='end_turn':fail('INCOMPLETE')
+            result=''.join(v['text'] for v in reply['content'] if v['type']=='text').strip()
+            try:
+             obj=json.loads(re.sub(r'^...json\s*|\s*...$','',result) if result.startswith(chr(96)*3) else result)
+             if list(obj)!=list(rows) or not all(isinstance(v,str) and v.strip() for v in obj.values()):raise ValueError()
+             record['rows']={i:obj[i] for i in rows}
+            except Exception:fail("ALIGNMENT")
+            del record['response']
+            record['response']={k:reply[k] for k in ('id','stop_reason','model')}
+            return record
+           from concurrent.futures import ThreadPoolExecutor,as_completed
+           bad=False
+           with ThreadPoolExecutor(max_workers=2) as pool:
+            tasks={pool.submit(one,j,s):j for j,s in enumerate(data,1)}
+            for f in as_completed(tasks):
+             try:record=f.result()
+             except (Exception,SystemExit) as exc:
+              bad=True
+              print('Failed',tasks[f],type(exc).__name__)
+              continue
+             if not record.get('rows'):bad=True
+             evidence['units'].append(record)
+             evidence['units'].sort(key=lambda e:e['index'])
+             save()
+             print('Provider response saved',tasks[f],flush=True)
+           if bad:fail('INCOMPLETE')
+          try:translate()
+          except Exception as e:fail('STOPPED '+type(e).__name__)
+          PY
+      - name: Keep encrypted receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-result
+          path: out/result.cms
+          retention-days: 1
+          if-no-files-found: ignore
+
