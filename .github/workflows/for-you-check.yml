@@ -16,7 +16,7 @@ jobs:
           import json, subprocess, time, urllib.request, urllib.error, urllib.robotparser
 
           host = "https://www.pressreader.com"
-          paths = ["/"]
+          paths = ["/foryou"]
           robots = urllib.robotparser.RobotFileParser()
           request = urllib.request.Request(host + "/robots.txt", headers={"User-Agent":"FrontPageCheck/1.0"})
           try:
@@ -74,23 +74,31 @@ jobs:
                   print("Page",status)
                   if status["domain"]!="www.pressreader.com" or status["gate"]: raise SystemExit("Stopped")
                   return True
-              def inspect():
-                  print("Navigation",evaluate(r"""
-                    return [...document.querySelectorAll("a,button,[role=tab]")].filter(n=>n.offsetWidth&&/for you|top stories|trending|related|coverage|all stories|more stories|sign in|news feed|^home$|stories from|publications|other sources|see all|newsstand/i.test(n.innerText.trim())&&n.innerText.length<48).slice(0,20).map(n=>[n.innerText.trim(),n.pathname,n.className.slice(0,60)])
+              def metadata():
+                  print("Stories",json.dumps(evaluate(r"""
+                    return [...document.querySelectorAll('.homefeed-content .article')].filter(n=>n.offsetWidth).slice(0,26).map((n,i)=>{
+                     const val=s=>n.querySelector(s)?.innerText.trim().replace(/\s+/g," ").slice(0,110)
+                     return [i,val('.article-source'),val('.article-title'),val('.article-words'),val('.article-tools'),n.closest('.feed-group')?.querySelectorAll('.article').length]
+                    })
+                  """),ensure_ascii=False))
+              def view():
+                  print("Active",evaluate(r"""
+                    const all=[...document.querySelectorAll('body *')].filter(n=>n.offsetWidth&&typeof n.className==='string'&&!n.closest('.homefeed-content'))
+                    return {url:location.pathname,wall:/subscribe to read|sign in to read|start your free trial|to continue reading|unlock this|purchase this|free articles/i.test(document.body.innerText),paragraphs:all.filter(n=>n.localName==='p'&&n.innerText.length>70).length,
+                    controls:all.filter(n=>/^(more|related|other|similar|read|see all|full coverage|coverage|subscribe|sign in|view|show|[0-9]+ (?:articles|sources))/i.test(n.innerText?.trim()||'')&&n.innerText.length<40).slice(-15).map(n=>n.innerText.trim()),
+                    structure:[...new Set(all.filter(n=>/article|related|cluster|story|coverage|similar|details|dialog|modal|bottom|panel|paywall|recommend/i.test(n.className)).map(n=>n.className.slice(0,48)))].slice(-38)}
                   """))
-                  print("Structure",evaluate(r"""
-                    return [...new Set([...document.querySelectorAll("body *")].filter(n=>n.offsetWidth&&typeof n.className==='string'&&/story|feed|cluster|related|article|trending|coverage|topic|headline|sign-in|login|error|banner|group/i.test(n.className)).map(n=>n.className.slice(0,64)))].slice(0,45)
-                  """))
-                  print("Sample links",evaluate("""return [...new Set([...document.links].filter(n=>n.offsetWidth&&n.hostname===location.hostname).map(n=>n.pathname))].slice(0,17)"""))
-              if visit("/"):
-                  inspect()
-                  route=evaluate("""return [...document.links].find(n=>/^for you$/i.test(n.innerText.trim()))?.pathname||null""")
-                  if route and route!=evaluate("return location.pathname") and visit(route):
-                      inspect()
-                  elif not route and visit("/newspapers"):
-                      inspect()
-                      route=evaluate("""return [...document.links].find(n=>/^for you$/i.test(n.innerText.trim()))?.pathname||null""")
-                      if route and visit(route): inspect()
+              def click(css,i):
+                  n=evaluate("return [...document.querySelectorAll("+json.dumps(css)+")].filter(n=>n.offsetWidth)["+str(i)+"]")
+                  if n:
+                      key=next(iter(n.values()))
+                      call(base+"element/"+key+"/click",{})
+                      time.sleep(5)
+              if visit("/foryou"):
+                  metadata()
+                  print("Tools",evaluate("""return Array.from(document.querySelectorAll('.article .article-tools *')).slice(0,10).map(n=>[n.className?.toString().slice(0,45),n.title||n.getAttribute('aria-label')])"""))
+                  click(".homefeed-content .article .article-title",0)
+                  view()
           finally:
               driver.terminate()
           PY
