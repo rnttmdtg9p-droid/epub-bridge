@@ -15,6 +15,7 @@ Rules (code: origin):
   BOM       U+FEFF / U+2060 anywhere                                       (review-334)
   JUSTIFY   text-align: justify in any css                                (Alex 11-26)
   FONTPAIR  title/author font pair already in usedfonts                   (Alex 12-02)
+  FRONTDROP part pages present but chapter files start after cap-01 (parts_it dropped a front chapter, 12-18)
   COVERSIM  cover too close to one of the last 8 covers (colour layout)   (Alex 11-17, 12-12, 12-13, 12-14)
   COVERPALE pale cream/white ground while 1+ of the last 4 covers also has one (Alex 12-14 18:34)
   COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
@@ -122,6 +123,10 @@ if FONTS and USED:
     for uf in [u for pat in USED.split(',') for u in glob.glob(pat)]:
         hit = next((l for l in open(uf, encoding='utf-8', errors='replace') if key and key in re.sub(r'\s+', ' ', l.lower())), None)
         if hit: F('FONTPAIR', f'{FONTS} already used ({os.path.basename(uf)}): {hit.strip()[:80]}'); break
+# FRONTDROP
+if any(n.endswith('/part-1.xhtml') for n in names):
+    caps = sorted(int(m.group(1)) for n in names for m in [re.search(r'/cap-(\d+)\.xhtml$', n)] if m)
+    if caps and caps[0] > 1: F('FRONTDROP', f'part pages but first chapter file is cap-{caps[0]:02d} (front chapter dropped?)')
 # COVER
 if COVER:
     from PIL import Image, ImageStat
