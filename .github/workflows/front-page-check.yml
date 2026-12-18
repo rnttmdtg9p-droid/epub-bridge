@@ -116,19 +116,19 @@ jobs:
                       print("Preview",json.dumps(meta,ensure_ascii=False))
               print("Distinct preview files verified",len(seen))
               if not seen: raise SystemExit("No dated preview bytes verified")
+              call(base+"url", {"url":"about:blank"})
               checks=evaluate("""
                   window.testLinks=[];
                   for(const src of """+json.dumps(links)+"""){
                     const i=new Image();
                     i.referrerPolicy="no-referrer";
-                    i.crossOrigin="anonymous";
                     i.src=src;
                     window.testLinks.push(i);
                   }
                   return window.testLinks.length
               """)
               time.sleep(4)
-              print("Anonymous links with browser download support",evaluate("return window.testLinks.map(i=>i.naturalWidth)"))
+              print("Rendered widths on a blank page without a referrer",evaluate("return window.testLinks.map(i=>i.naturalWidth)"))
           finally:
               driver.terminate()
           PY
