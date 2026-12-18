@@ -57,6 +57,10 @@ if _lang and _lang != 'fr':
         if re.search(r'bb-(credits|edition|author|colophon)', n):
             m = re.search(r'\w[ \u00a0\u202f]+[;:!?]', re.sub(r'<[^>]+>', '', t.split('<body', 1)[-1]))
             if m: F('FRONTPUNCT', f'{n}: {m.group(0)!r}')
+# CAPGAP: chapter files must run cap-01..cap-N without holes (parts_it once dropped cap-01 before the first part)
+_caps = sorted(int(m.group(1)) for n in names for m in [re.search(r'text/cap-(\d+)\.xhtml$', n)] if m)
+if _caps and _caps != list(range(1, len(_caps) + 1)):
+    F('CAPGAP', f'chapter files not contiguous from cap-01: first {_caps[0]}, missing {sorted(set(range(1, _caps[-1] + 1)) - set(_caps))[:8]}')
 # MOJIBAKE: UTF-8 text decoded as cp1252/latin-1 (e.g. "Ã¨" for "è", "â€™" for "’")
 _moj = re.compile(r'Ã[\u00a0-\u00bf]|â€[\u0080-\u00bf\u2018-\u203a]|Â[\u00a0-\u00bf]')
 for n, t in xh.items():
