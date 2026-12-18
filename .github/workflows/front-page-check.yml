@@ -60,7 +60,7 @@ jobs:
               for p in allowed:
                   print("Opening",p)
                   call(base+"url", {"url":host+p})
-                  time.sleep(max(8,robots.crawl_delay("*") or 0))
+                  time.sleep(max(5,robots.crawl_delay("*") or 0))
                   entries = [json.loads(x["message"])["message"] for x in call(base+"log",{"type":"performance"})]
                   statuses = [int(x["params"]["response"]["status"]) for x in entries if x["method"]=="Network.responseReceived" and x["params"]["type"]=="Document" and x["params"]["response"]["url"].startswith(host+"/")]
                   print("Document HTTP status",statuses[:5])
@@ -78,6 +78,21 @@ jobs:
                   print("Public page",result)
                   if result["gated"] or (statuses and statuses[0] in (401,403,429)):
                       raise SystemExit("Site access restricted, stopping")
+                  print("Layout",evaluate(r"""
+                    const all=[...document.querySelectorAll('body *')];
+                    const txt=document.body.innerText;
+                    const name=n=>n.localName+"."+[...n.classList].join('.').slice(0,80);
+                    const sz=n=>[name(n),n.offsetWidth,n.offsetHeight];
+                    const bg=all.filter(n=>getComputedStyle(n).backgroundImage.includes('url(')&&n.offsetWidth>70);
+                    const date=/\b(?:[12]\d{3}[-/]?\d\d[-/]?\d\d|\d{1,2} [A-Za-z]{3,9},? 20\d\d|[A-Za-z]{3,9} \d{1,2},? 20\d\d)\b/g;
+                    return {location:location.pathname.slice(0,90),length:txt.length,dates:(txt.match(date)||[]).slice(0,5),count:all.length,
+                     buttons:[...new Set([...document.querySelectorAll('button,a')].map(n=>n.innerText?.trim()).filter(t=>t&&/^(read|open|view|current|latest|today|accept|agree|continue|browse|select|allow|past|sign in|subscribe)/i.test(t)&&t.length<40))].slice(0,10),
+                     anchors:[...new Set([...document.links].map(a=>a.pathname).filter(s=>s.startsWith(location.pathname)&&s.length<65))].slice(0,6),
+                     backgrounds:bg.slice(0,5).map(sz),imgs:[...document.images].slice(0,5).map(n=>[...sz(n),n.naturalWidth]),
+                     issue:all.filter(n=>/cover|issue|publication|preview|page-one|cookie|consent|error|notice/i.test(n.className)&&n.offsetWidth>20).map(sz).slice(0,18),
+                     frames:[...document.querySelectorAll('iframe')].map(sz).slice(0,4)};
+                  """))
+                  print("Resources", sorted(set((x["params"]["type"],int(x["params"]["response"]["status"])) for x in entries if x["method"]=="Network.responseReceived")))
           finally:
               driver.terminate()
           PY
