@@ -16,7 +16,7 @@ jobs:
           import json, subprocess, time, urllib.request, urllib.error, urllib.robotparser
 
           host = "https://www.pressreader.com"
-          paths = ["/canada/vancouver-sun", "/uk/the-guardian"]
+          paths = ["/newspapers/n/vancouver-sun", "/newspapers"]
           robots = urllib.robotparser.RobotFileParser()
           request = urllib.request.Request(host + "/robots.txt", headers={"User-Agent":"FrontPageCheck/1.0"})
           try:
@@ -65,7 +65,7 @@ jobs:
               for p in allowed:
                   print("Opening",p)
                   call(base+"url", {"url":host+p})
-                  time.sleep(max(5,robots.crawl_delay("*") or 0))
+                  time.sleep(max(12,robots.crawl_delay("*") or 0))
                   entries = [json.loads(x["message"])["message"] for x in call(base+"log",{"type":"performance"})]
                   statuses = [int(x["params"]["response"]["status"]) for x in entries if x["method"]=="Network.responseReceived" and x["params"]["type"]=="Document" and x["params"]["response"]["url"].startswith(host+"/")]
                   print("Document HTTP status",statuses[:5])
@@ -98,6 +98,10 @@ jobs:
                      frames:[...document.querySelectorAll('iframe')].map(sz).slice(0,4)};
                   """))
                   print("Resources", sorted(set((x["params"]["type"],int(x["params"]["response"]["status"])) for x in entries if x["method"]=="Network.responseReceived")))
+                  from urllib.parse import urlsplit
+                  print("Restricted resource origins",sorted(set((x["params"]["type"],urlsplit(x["params"]["response"]["url"]).hostname, int(x["params"]["response"]["status"])) for x in entries if x["method"]=="Network.responseReceived" and x["params"]["response"]["status"]>=400)))
+                  print("Browser events", sorted(set((x["params"]["type"],x["params"]["errorText"]) for x in entries if x["method"]=="Network.loadingFailed"))[:10])
+                  print("State",evaluate("""return {unavailable:/not available|unavailable|something went wrong|could not|sorry|not found|no longer|restricted/i.test(document.body.innerText),heading:[...document.querySelectorAll('h1,h2')].filter(n=>n.offsetHeight).map(n=>n.className).slice(0,8),linkCount:document.links.length,hasSun:[...document.links].some(n=>n.pathname.includes('vancouver-sun'))}"""))
           finally:
               driver.terminate()
           PY
