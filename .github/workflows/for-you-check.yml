@@ -80,28 +80,33 @@ jobs:
                       key=next(iter(n.values()))
                       call(base+"element/"+key+"/click",{})
                       time.sleep(3)
-              def inspect_article():
-                  print("Review",json.dumps(evaluate(r"""
-                    const el=document.querySelector('.pop-type-article'),q=s=>el?.querySelector(s),clean=s=>(s||'').replace(/\u00ad/g,'').replace(/\s+/g,' ').trim(),val=s=>clean(q(s)?.innerText).slice(0,125);
-                    if(!el)return {unavailable:true};
-                    const body=clean(q('.article-text')?.innerText), ps=[...el.querySelectorAll('.article-text p')].filter(n=>n.offsetWidth&&n.offsetHeight).map(p=>clean(p.innerText));
-                    const terms=['Burnham','Labour','Conservative','NHS','budget','housing','tax','investment','plan','schools','education','rail','rent','business','growth','transport','nationalis','climate','energy','funding','debt','migration','immigration','Nvidia','chips','security','hearing','China','committee','opposition','evidence','official','police','probe','appeal','court','senator','trial','acquit','Israel','government','inquiry','coalition','minister','commission','protests','Washington','Netanyahu'];
-                    return {title:val('.article-title'),source:val('.article-source'),meta:val('.article-meta-main'),byline:val('.article-byline'),from:val('.article-fromsource'),read:val('.article-readtime'),links:[...el.querySelectorAll('a[href]')].filter(n=>n.hostname===location.hostname).map(n=>n.pathname).slice(0,5),
-                     sections:[...el.querySelectorAll('.article-text h2,.article-text h3,.article-text strong')].map(n=>clean(n.innerText)).filter(t=>t.length<45).slice(0,10),words:body.split(/\s+/).length,paragraphs:ps.length,quotes:(body.match(/“/g)||[]).length,
-                     terms:terms.filter(t=>body.toLowerCase().includes(t.toLowerCase())),figures:[...new Set(body.match(/(?:[£$€]\d+(?:[.,]\d+)?(?:\s?(?:billion|million|bn|m|trillion))?|\d+(?:\.\d+)?\s?%)/ig)||[])].slice(0,8),
-                     controls:[...el.querySelectorAll("button,[role=button],.section-article-contextnav *")].filter(n=>n.offsetWidth).map(n=>[n.className?.toString().slice(0,45),clean(n.innerText||n.title||n.getAttribute('aria-label')).slice(0,35)]).slice(-16),
-                     related:[...el.querySelectorAll('.section-article-contextnav .article-title')].map(n=>clean(n.innerText).slice(0,85)).slice(0,4)}
-                    """),ensure_ascii=False))
               if visit("/foryou"):
-                  print("Sources",evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article')].filter(n=>n.offsetWidth).map((n,i)=>[i,n.querySelector('.article-source img')?.alt||n.querySelector('.article-source')?.title||n.querySelector('.article-source')?.innerText,n.querySelector('.article-title')?.innerText.replace(/\u00ad/g,'').slice(0,48)])"""))
-                  for term in ["All change","vacuous","Israel seeks","new government reversing"]:
+                  for term in ["All change","vacuous"]:
                       i=evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article .article-title')].filter(n=>n.offsetWidth).findIndex(n=>n.innerText.replace(/\u00ad/g,'').includes("""+json.dumps(term)+"""))""")
                       if i<0: continue
                       click(".homefeed-content .article .article-title",i)
-                      inspect_article()
-                      call(base+"actions",{"actions":[{"type":"key","id":"keyboard","actions":[{"type":"keyDown","value":"\ue00c"},{"type":"keyUp","value":"\ue00c"}]}]})
-                      time.sleep(1)
-                      if evaluate("return !!document.querySelector('.pop-type-article')"): break
+                      time.sleep(4)
+                      print("Review",json.dumps(evaluate(r"""
+                        const el=document.querySelector('.pop-type-article .article.expanded');
+                        if(!el)return {visible:false};
+                        const clean=s=>(s||'').replace(/\u00ad/g,'').replace(/\s+/g,' ').trim();
+                        let body=clean(el.innerText);
+                        const terms='Burnham|Labour|parliament|minister|welfare|defence|prime minister|Conservative|NHS|budget|housing|tax|investment|plan|schools|education|rail|rent|business|growth|transport|nationalis|climate|energy|funding|debt|migration|immigration|policy|policies|reforms|civil service|care|peers|Lords|king|monarchy|constitution|legislation|wealth|manifesto|benefits|revenue|economy|Brexit|single market|public ownership|union|voters|socialist|treasury|borrowing|MPs|council|pensions|bills|inflation|spending|jobs|insurance|workers|wages|referendum|elections|elected|Commons|Chancellor|Starmer|crown|abolition|businesses|taxes|private|public services|productivity|banks|banks|property|borrowing|bonds|costs|cost|economic|landlords|water|nuclear|England|Scotland|health|income|rights|replacement|regions|mayors|subsidies|tuition fees|fees|tuition|grants|students|universities'.split('|');
+                        const matches=s=>[...new Set(s.match(new RegExp('\\b('+terms.join('|')+')\\b','ig'))||[])];
+                        const pars=[...el.querySelectorAll('p')].filter(n=>n.offsetWidth&&n.offsetHeight)
+                        return {source:clean(el.querySelector('.article-fromsource')?.innerText),words:body.split(/\s+/).length,wall:/subscribe to read|sign in to read|free trial|to continue reading|unlock this|purchase this|free articles/i.test(body),
+                          byline:clean(el.querySelector('.article-byline')?.innerText).split('2026')[0],terms:matches(body),paras:pars.length,topics:pars.slice(0,36).map(n=>matches(clean(n.innerText))).filter(a=>a.length),
+                          quotes:(body.match(/“/g)||[]).length,figures:[...new Set(body.match(/(?:[£$€]\d+(?:[.,]\d+)?(?:\s?(?:billion|million|bn|m|trillion))?|\d+(?:\.\d+)?\s?%)/ig)||[])].slice(0,10),
+                          buttons:[...el.querySelectorAll('button')].filter(n=>n.offsetWidth).map(n=>[n.title,n.getAttribute('aria-label'),n.innerText.slice(0,22)]).slice(0,10),
+                          classes:[...new Set([...el.querySelectorAll('*')].filter(n=>n.offsetWidth&&n.innerText?.length>180).map(n=>[n.className.toString().slice(0,46),n.innerText.length].join(' ')))].slice(0,14)}
+                      """),ensure_ascii=False))
+                      if evaluate("""return [...document.querySelectorAll('.article.expanded button')].some(n=>n.offsetWidth&&n.innerText.trim()==='Share')"""):
+                          evaluate("""[...document.querySelectorAll('.article.expanded button')].find(n=>n.offsetWidth&&n.innerText.trim()==='Share').click(); return 1""")
+                          time.sleep(2)
+                          print("Share",evaluate(r"""return {links:[...document.querySelectorAll('input,textarea,a')].filter(n=>n.offsetWidth&&/^https:\/\/(www\.|share\.)?pressreader\.com\/.+/.test(n.value||n.href||'')).map(n=>n.value||n.href).filter(s=>!s.includes('?')).slice(-6),buttons:[...document.querySelectorAll('button')].filter(n=>n.offsetWidth&&/copy|link/i.test(n.innerText)).map(n=>n.innerText.slice(0,25))}"""))
+                      if term=="All change":
+                          call(base+"url",{"url":"about:blank"})
+                          if not visit("/foryou"): break
           finally:
               driver.terminate()
           PY
