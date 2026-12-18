@@ -11,6 +11,8 @@ for e in toc:
         t=re.sub(r'<h2>.*?</h2>','<hgroup><h2 epub:type="ordinal z3998:roman">%s</h2><p epub:type="title">%s</p></hgroup>'%(m.group(1),m.group(2)),t,count=1,flags=re.S)
         open(f,'w',encoding='utf-8').write(t)
 new=[];ns=[]
+pre=[e for j,e in enumerate(toc,1) if j<starts[0]]   # FIX 12-18: keep chapters before the first part (were dropped). Recipes that re-added them by hand must stop doing so.
+new+=pre; ns+=[os.path.basename(e['h']) for e in pre]
 for k,tt in enumerate(titles):
     fn='part-%d.xhtml'%(k+1)
     open('src/text/'+fn,'w',encoding='utf-8').write(H+'<head><title>%s</title></head>\n<body epub:type="bodymatter">\n<section id="part-%d" epub:type="part" role="doc-part">\n<h2>%s</h2>\n</section>\n</body>\n</html>\n'%(tt,k+1,tt))
