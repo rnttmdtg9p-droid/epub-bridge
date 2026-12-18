@@ -34,7 +34,8 @@ jobs:
                   both=(a&words(rows[j].get('title','')))|(b&words(rows[i].get('title','')))
                   weight=sum(1/math.sqrt(freq[w]) for w in shared)
                   score=weight/math.sqrt(max(1,min(len(a),len(b))))
-                  if (both & shared or len(shared)>=3) and score>=.31:
+                  title_overlap=words(rows[i].get('title','')) & words(rows[j].get('title',''))
+                  if (len(shared)>=3 or len(title_overlap & shared)>=2) and score>=.31:
                       scores[i,j]=(score,sorted(shared))
               # Complete linkage prevents two unrelated events from joining via one general story.
               for (i,j),_ in sorted(scores.items(),key=lambda it:-it[1][0]):
@@ -129,8 +130,16 @@ jobs:
                   n=evaluate("return [...document.querySelectorAll("+json.dumps(css)+")].filter(n=>n.offsetWidth)["+str(i)+"]")
                   if n:
                       key=next(iter(n.values()))
-                      call(base+"element/"+key+"/click",{})
+                      call(base+"execute/sync",{"script":"arguments[0].scrollIntoView({block:'center',behavior:'instant'});","args":[n]})
+                      time.sleep(.55)
+                      try:
+                          call(base+"element/"+key+"/click",{})
+                      except SystemExit as e:
+                          if 'intercepted' not in str(e) and 'stale' not in str(e): raise
+                          print("Unavailable card",i)
+                          return False
                       time.sleep(3)
+                      return True
               if visit("/foryou"):
                   rows=evaluate(r"""
                       const clean=t=>(t||'').replace(/\u00ad/g,'').replace(/\s+/g,' ').trim();
@@ -148,7 +157,7 @@ jobs:
                   for row in [r for r in rows if not r['summary']][:6]:
                       i=evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article .article-title')].filter(n=>n.offsetWidth).findIndex(n=>n.innerText.replace(/\u00ad/g,'').replace(/\s+/g,' ').includes("""+json.dumps(row['title'])+"""))""")
                       if i<0: continue
-                      click(".homefeed-content .article .article-title",i)
+                      if not click(".homefeed-content .article .article-title",i): continue
                       detail=evaluate(r"""
                         const el=document.querySelector('.pop-type-article .article.expanded');
                         if(!el)return null;
@@ -170,7 +179,7 @@ jobs:
                       row=rows[idx]
                       i=evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article .article-title')].filter(n=>n.offsetWidth).findIndex(n=>n.innerText.replace(/\u00ad/g,'').replace(/\s+/g,' ').includes("""+json.dumps(row['title'])+"""))""")
                       if i<0:continue
-                      click(".homefeed-content .article .article-title",i)
+                      if not click(".homefeed-content .article .article-title",i): continue
                       detail=evaluate(r"""
                           const el=document.querySelector('.pop-type-article');
                           if(!el)return null;
