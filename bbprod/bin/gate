@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bbprod release gate: checks every defect class that has reached Alex's drives before. Run AFTER the language QA
 (bbqa_*.py) and epubcheck; release only on exit 0.
-usage: gate BOOK.epub [--book book.json] [--cover cover.jpg --covers-dir DIR] [--plan cover/plan.json --lang it] [--fonts "Title Font / Author Font" --usedfonts F]
+usage: gate BOOK.epub [--book book.json] [--cover cover.jpg --covers-dir DIR] [--plan cover/plan.json --lang it] [--fonts "Title Font / Author Font" --usedfonts F] [--self NNN (skip own earlier cover)]
 Rules (code: origin):
   MARK      leftover build markers @@N.., §X§, {{, TODO, XXX            (13 Italian books 12-14 sweep)
   ENGINE    image-engine names in any text (FLUX, Krea, Kontext, gpt-image, DALL, Midjourney, OpenAI, Stable Diffusion) (Alex 10-14)
@@ -28,7 +28,7 @@ def opt(n, d=None):
     if n in args:
         i = args.index(n); v = args[i + 1]; del args[i:i + 2]; return v
     return d
-BOOKJ = opt('--book'); PLAN = opt('--plan'); PLANG = opt('--lang'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts')
+BOOKJ = opt('--book'); PLAN = opt('--plan'); PLANG = opt('--lang'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts'); SELF = opt('--self')
 STRICT = '--strict' in args; args = [a for a in args if not a.startswith('--')]
 EPUB = args[0]
 fails, warns = [], []
@@ -131,7 +131,7 @@ if COVER:
     if L < 0.35: F('COVERDARK', f'mean lightness {L:.2f}')
     if CDIR:
         mine = sig(COVER); others = sorted(glob.glob(os.path.join(CDIR, '*.jpg')), key=os.path.getmtime)
-        others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER)][-8:]
+        others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER) and not (SELF and os.path.splitext(os.path.basename(o))[0] == SELF)][-8:]
         for o in others:
             d = sum(abs(a - b) for a, b in zip(mine, sig(o))) / len(mine)
             if d < 22: F('COVERSIM', f'colour layout within {d:.0f} of {os.path.basename(o)}')

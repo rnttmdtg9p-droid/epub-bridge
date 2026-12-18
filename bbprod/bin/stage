@@ -19,7 +19,7 @@ ISBN = ISBN or DEF_ISBN.get(L, '978-0-00-000000-2')
 if not re.match(rf'^{N}_[A-Za-z].*_{L.upper()}\.epub$', os.path.basename(F)):
     sys.exit(f'STAGE REFUSED: file name must be {N}_Author_Title_{L.upper()}.epub (got {os.path.basename(F)})')
 r = subprocess.run([sys.executable, os.path.join(BIN, 'gate'), F, '--book', 'book.json', '--cover', 'cover/cover.jpg',
-                    '--covers-dir', f'{P}/recent_covers/{L}'] + ([] if REBUILD else ['--plan', 'cover/plan.json', '--lang', L, '--fonts', FP,
+                    '--covers-dir', f'{P}/recent_covers/{L}', '--self', N] + ([] if REBUILD else ['--plan', 'cover/plan.json', '--lang', L, '--fonts', FP,
                     '--usedfonts', f'{P}/usedfonts_*.txt,/mnt/project-files/*/usedfonts_*.txt,/mnt/project-files/english-toolkit/usedfonts_*.txt']),
                    capture_output=True, text=True)
 print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr)
