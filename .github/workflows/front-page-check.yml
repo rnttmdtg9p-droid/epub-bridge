@@ -1,0 +1,83 @@
+name: Public front page check
+on:
+  push:
+    branches: ['front-page-public-check-20261218']
+    paths: ['.github/workflows/front-page-check.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Inspect public publication pages without retaining content
+        shell: bash
+        run: |
+          python3 -u - <<'PY'
+          import json, subprocess, time, urllib.request, urllib.error, urllib.robotparser
+
+          host = "https://www.pressreader.com"
+          paths = ["/canada/vancouver-sun", "/uk/the-guardian"]
+          robots = urllib.robotparser.RobotFileParser()
+          request = urllib.request.Request(host + "/robots.txt", headers={"User-Agent":"FrontPageCheck/1.0"})
+          try:
+              with urllib.request.urlopen(request, timeout=20) as res:
+                  raw = res.read(1024*512).decode(errors="replace")
+                  print("robots.txt", res.status, res.headers.get_content_type())
+                  if "<html" in raw.lower() or "user-agent:" not in raw.lower():
+                      raise SystemExit("Could not verify public crawling rules")
+                  robots.parse(raw.splitlines())
+          except urllib.error.HTTPError as ex:
+              print("robots.txt status", ex.code)
+              if ex.code not in (404,410):
+                  raise SystemExit("Unable to confirm site access")
+              robots.parse([])
+          allowed = [p for p in paths if robots.can_fetch("FrontPageCheck", host+p) and robots.can_fetch("*",host+p)]
+          print("Permitted publication routes", allowed)
+          if not allowed:
+              raise SystemExit("Publication routes excluded by site rules")
+
+          driver = subprocess.Popen(["chromedriver","--port=9515"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          def call(path, data=None):
+              req = urllib.request.Request("http://localhost:9515/"+path,
+                  data=None if data is None else json.dumps(data).encode(),
+                  headers={"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(req,timeout=55) as r:
+                      return json.load(r)["value"]
+              except urllib.error.HTTPError as ex:
+                  info = json.load(ex)["value"]
+                  raise SystemExit("Browser: "+info["error"]+" "+info["message"].splitlines()[0][:110])
+          try:
+              time.sleep(1)
+              session = call("session",{"capabilities":{"alwaysMatch":{
+                  "browserName":"chrome","pageLoadStrategy":"eager",
+                  "goog:loggingPrefs":{"performance":"ALL"},
+                  "goog:chromeOptions":{"args":["--headless=new","--window-size=1500,2000","--lang=en-CA"]}}}})
+              base = "session/"+session["sessionId"]+"/"
+              call(base+"timeouts",{"pageLoad":42000})
+              def evaluate(script):
+                  return call(base+"execute/sync",{"script":script,"args":[]})
+              for p in allowed:
+                  print("Opening",p)
+                  call(base+"url", {"url":host+p})
+                  time.sleep(max(8,robots.crawl_delay("*") or 0))
+                  entries = [json.loads(x["message"])["message"] for x in call(base+"log",{"type":"performance"})]
+                  statuses = [int(x["params"]["response"]["status"]) for x in entries if x["method"]=="Network.responseReceived" and x["params"]["type"]=="Document" and x["params"]["response"]["url"].startswith(host+"/")]
+                  print("Document HTTP status",statuses[:5])
+                  result = evaluate(r"""
+                    const body=document.body?.innerText || "";
+                    const gated=/just a moment|access denied|verify you are human|checking your browser|blocked|captcha|security check|unusual traffic|attention required/i.test(document.title+" "+body.slice(0,800));
+                    const visible=n=>n.getBoundingClientRect().width>0&&n.getBoundingClientRect().height>0;
+                    const photos=Array.from(document.images).filter(i=>visible(i)&&i.naturalHeight>i.naturalWidth&&i.naturalWidth>120);
+                    const images=photos.map(i=>({width:i.naturalWidth,height:i.naturalHeight,cover:/cover|front.?page|page 1/i.test(i.className+" "+i.alt+" "+i.src.split('?')[0])})).sort((a,b)=>b.width-a.width);
+                    return {sameSite:location.hostname==='www.pressreader.com',expectedTitle:/Vancouver Sun|The Guardian/i.test(document.title),gated,
+                      dateShown:/18 Dec(?:ember)? 2026|Dec(?:ember)? 18,? 2026|2026-12-18/i.test(body),
+                      hasBody:body.length>120,images:images.slice(0,4),canvases:document.querySelectorAll("canvas").length,
+                      metadataImage:!!document.querySelector('meta[property="og:image"]')};
+                  """)
+                  print("Public page",result)
+                  if result["gated"] or (statuses and statuses[0] in (401,403,429)):
+                      raise SystemExit("Site access restricted, stopping")
+          finally:
+              driver.terminate()
+          PY
