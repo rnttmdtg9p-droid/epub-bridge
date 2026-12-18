@@ -16,7 +16,7 @@ jobs:
           import json, subprocess, time, urllib.request, urllib.error, urllib.robotparser
 
           host = "https://www.pressreader.com"
-          paths = ["/newspapers/n/vancouver-sun", "/newspapers"]
+          paths = ["/newspapers", "/newspapers/daily"]
           robots = urllib.robotparser.RobotFileParser()
           request = urllib.request.Request(host + "/robots.txt", headers={"User-Agent":"FrontPageCheck/1.0"})
           try:
@@ -62,10 +62,11 @@ jobs:
               call(base+"timeouts",{"pageLoad":42000})
               def evaluate(script):
                   return call(base+"execute/sync",{"script":script,"args":[]})
+              call(base+"goog/cdp/execute",{"cmd":"Emulation.setDeviceMetricsOverride","params":{"width":1500,"height":2400,"deviceScaleFactor":2.25,"mobile":False}})
               for p in allowed:
                   print("Opening",p)
                   call(base+"url", {"url":host+p})
-                  time.sleep(max(12,robots.crawl_delay("*") or 0))
+                  time.sleep(max(6,robots.crawl_delay("*") or 0))
                   entries = [json.loads(x["message"])["message"] for x in call(base+"log",{"type":"performance"})]
                   statuses = [int(x["params"]["response"]["status"]) for x in entries if x["method"]=="Network.responseReceived" and x["params"]["type"]=="Document" and x["params"]["response"]["url"].startswith(host+"/")]
                   print("Document HTTP status",statuses[:5])
@@ -83,25 +84,13 @@ jobs:
                   print("Public page",result)
                   if result["gated"] or (statuses and statuses[0] in (401,403,429)):
                       raise SystemExit("Site access restricted, stopping")
-                  print("Layout",evaluate(r"""
-                    const all=[...document.querySelectorAll('body *')];
-                    const txt=document.body.innerText;
-                    const name=n=>n.localName+"."+[...n.classList].join('.').slice(0,80);
-                    const sz=n=>[name(n),n.offsetWidth,n.offsetHeight];
-                    const bg=all.filter(n=>getComputedStyle(n).backgroundImage.includes('url(')&&n.offsetWidth>70);
-                    const date=/\b(?:[12]\d{3}[-/]?\d\d[-/]?\d\d|\d{1,2} [A-Za-z]{3,9},? 20\d\d|[A-Za-z]{3,9} \d{1,2},? 20\d\d)\b/g;
-                    return {location:location.pathname.slice(0,90),length:txt.length,dates:(txt.match(date)||[]).slice(0,5),count:all.length,
-                     buttons:[...new Set([...document.querySelectorAll('button,a')].map(n=>n.innerText?.trim()).filter(t=>t&&/^(read|open|view|current|latest|today|accept|agree|continue|browse|select|allow|past|sign in|subscribe)/i.test(t)&&t.length<40))].slice(0,10),
-                     anchors:[...new Set([...document.links].map(a=>a.pathname).filter(s=>s.startsWith(location.pathname)&&s.length<65))].slice(0,6),
-                     backgrounds:bg.slice(0,5).map(sz),imgs:[...document.images].slice(0,5).map(n=>[...sz(n),n.naturalWidth]),
-                     issue:all.filter(n=>/cover|issue|publication|preview|page-one|cookie|consent|error|notice/i.test(n.className)&&n.offsetWidth>20).map(sz).slice(0,18),
-                     frames:[...document.querySelectorAll('iframe')].map(sz).slice(0,4)};
+                  print("Cards",evaluate(r"""
+                    return [...document.querySelectorAll('img.page-img')].filter(n=>n.offsetWidth>0&&n.naturalWidth>0).slice(0,14).map(n=>{
+                      let e=n;
+                      for(let i=0;i<7&&e&&!(e.innerText||'').match(/\d{1,2} [A-Za-z]{3} 20\d\d/);i++)e=e.parentElement;
+                      return [n.naturalWidth,n.naturalHeight,e?.className,(e?.innerText||'').slice(0,65),n.closest('a')?.pathname||e?.querySelector('a')?.pathname]
+                    })
                   """))
-                  print("Resources", sorted(set((x["params"]["type"],int(x["params"]["response"]["status"])) for x in entries if x["method"]=="Network.responseReceived")))
-                  from urllib.parse import urlsplit
-                  print("Restricted resource origins",sorted(set((x["params"]["type"],urlsplit(x["params"]["response"]["url"]).hostname, int(x["params"]["response"]["status"])) for x in entries if x["method"]=="Network.responseReceived" and x["params"]["response"]["status"]>=400)))
-                  print("Browser events", sorted(set((x["params"]["type"],x["params"]["errorText"]) for x in entries if x["method"]=="Network.loadingFailed"))[:10])
-                  print("State",evaluate("""return {unavailable:/not available|unavailable|something went wrong|could not|sorry|not found|no longer|restricted/i.test(document.body.innerText),heading:[...document.querySelectorAll('h1,h2')].filter(n=>n.offsetHeight).map(n=>n.className).slice(0,8),linkCount:document.links.length,hasSun:[...document.links].some(n=>n.pathname.includes('vancouver-sun'))}"""))
           finally:
               driver.terminate()
           PY
