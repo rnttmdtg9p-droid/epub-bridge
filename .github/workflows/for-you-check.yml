@@ -74,31 +74,34 @@ jobs:
                   print("Page",status)
                   if status["domain"]!="www.pressreader.com" or status["gate"]: raise SystemExit("Stopped")
                   return True
-              def metadata():
-                  print("Stories",json.dumps(evaluate(r"""
-                    return [...document.querySelectorAll('.homefeed-content .article')].filter(n=>n.offsetWidth).slice(0,26).map((n,i)=>{
-                     const val=s=>n.querySelector(s)?.innerText.trim().replace(/\s+/g," ").slice(0,110)
-                     return [i,val('.article-source'),val('.article-title'),val('.article-words'),val('.article-tools'),n.closest('.feed-group')?.querySelectorAll('.article').length]
-                    })
-                  """),ensure_ascii=False))
-              def view():
-                  print("Active",evaluate(r"""
-                    const all=[...document.querySelectorAll('body *')].filter(n=>n.offsetWidth&&typeof n.className==='string'&&!n.closest('.homefeed-content'))
-                    return {url:location.pathname,wall:/subscribe to read|sign in to read|start your free trial|to continue reading|unlock this|purchase this|free articles/i.test(document.body.innerText),paragraphs:all.filter(n=>n.localName==='p'&&n.innerText.length>70).length,
-                    controls:all.filter(n=>/^(more|related|other|similar|read|see all|full coverage|coverage|subscribe|sign in|view|show|[0-9]+ (?:articles|sources))/i.test(n.innerText?.trim()||'')&&n.innerText.length<40).slice(-15).map(n=>n.innerText.trim()),
-                    structure:[...new Set(all.filter(n=>/article|related|cluster|story|coverage|similar|details|dialog|modal|bottom|panel|paywall|recommend/i.test(n.className)).map(n=>n.className.slice(0,48)))].slice(-38)}
-                  """))
               def click(css,i):
                   n=evaluate("return [...document.querySelectorAll("+json.dumps(css)+")].filter(n=>n.offsetWidth)["+str(i)+"]")
                   if n:
                       key=next(iter(n.values()))
                       call(base+"element/"+key+"/click",{})
-                      time.sleep(5)
+                      time.sleep(3)
+              def inspect_article():
+                  print("Review",json.dumps(evaluate(r"""
+                    const el=document.querySelector('.pop-type-article'),q=s=>el?.querySelector(s),clean=s=>(s||'').replace(/\u00ad/g,'').replace(/\s+/g,' ').trim(),val=s=>clean(q(s)?.innerText).slice(0,125);
+                    if(!el)return {unavailable:true};
+                    const body=clean(q('.article-text')?.innerText), ps=[...el.querySelectorAll('.article-text p')].filter(n=>n.offsetWidth&&n.offsetHeight).map(p=>clean(p.innerText));
+                    const terms=['Burnham','Labour','Conservative','NHS','budget','housing','tax','investment','plan','schools','education','rail','rent','business','growth','transport','nationalis','climate','energy','funding','debt','migration','immigration','Nvidia','chips','security','hearing','China','committee','opposition','evidence','official','police','probe','appeal','court','senator','trial','acquit','Israel','government','inquiry','coalition','minister','commission','protests','Washington','Netanyahu'];
+                    return {title:val('.article-title'),source:val('.article-source'),meta:val('.article-meta-main'),byline:val('.article-byline'),from:val('.article-fromsource'),read:val('.article-readtime'),links:[...el.querySelectorAll('a[href]')].filter(n=>n.hostname===location.hostname).map(n=>n.pathname).slice(0,5),
+                     sections:[...el.querySelectorAll('.article-text h2,.article-text h3,.article-text strong')].map(n=>clean(n.innerText)).filter(t=>t.length<45).slice(0,10),words:body.split(/\s+/).length,paragraphs:ps.length,quotes:(body.match(/“/g)||[]).length,
+                     terms:terms.filter(t=>body.toLowerCase().includes(t.toLowerCase())),figures:[...new Set(body.match(/(?:[£$€]\d+(?:[.,]\d+)?(?:\s?(?:billion|million|bn|m|trillion))?|\d+(?:\.\d+)?\s?%)/ig)||[])].slice(0,8),
+                     controls:[...el.querySelectorAll("button,[role=button],.section-article-contextnav *")].filter(n=>n.offsetWidth).map(n=>[n.className?.toString().slice(0,45),clean(n.innerText||n.title||n.getAttribute('aria-label')).slice(0,35)]).slice(-16),
+                     related:[...el.querySelectorAll('.section-article-contextnav .article-title')].map(n=>clean(n.innerText).slice(0,85)).slice(0,4)}
+                    """),ensure_ascii=False))
               if visit("/foryou"):
-                  metadata()
-                  print("Tools",evaluate("""return Array.from(document.querySelectorAll('.article .article-tools *')).slice(0,10).map(n=>[n.className?.toString().slice(0,45),n.title||n.getAttribute('aria-label')])"""))
-                  click(".homefeed-content .article .article-title",0)
-                  view()
+                  print("Sources",evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article')].filter(n=>n.offsetWidth).map((n,i)=>[i,n.querySelector('.article-source img')?.alt||n.querySelector('.article-source')?.title||n.querySelector('.article-source')?.innerText,n.querySelector('.article-title')?.innerText.replace(/\u00ad/g,'').slice(0,48)])"""))
+                  for term in ["All change","vacuous","Israel seeks","new government reversing"]:
+                      i=evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article .article-title')].filter(n=>n.offsetWidth).findIndex(n=>n.innerText.replace(/\u00ad/g,'').includes("""+json.dumps(term)+"""))""")
+                      if i<0: continue
+                      click(".homefeed-content .article .article-title",i)
+                      inspect_article()
+                      call(base+"actions",{"actions":[{"type":"key","id":"keyboard","actions":[{"type":"keyDown","value":"\ue00c"},{"type":"keyUp","value":"\ue00c"}]}]})
+                      time.sleep(1)
+                      if evaluate("return !!document.querySelector('.pop-type-article')"): break
           finally:
               driver.terminate()
           PY
