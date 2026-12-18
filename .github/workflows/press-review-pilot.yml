@@ -1,0 +1,171 @@
+name: Press review pilot
+on:
+  push:
+    branches: ['front-page-public-check-20261218']
+    paths: ['.github/workflows/press-review-pilot.yml']
+permissions: {}
+jobs:
+  pilot:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare public story metadata
+        run: |
+          python3 -u - <<'PY'
+          """Press review pilot. Only publication metadata and event-matching terms are exported."""
+          import collections, datetime, itertools, json, re, sys, math, unicodedata
+          
+          STOP=set("""this that those then from into after were could when first also more house last over between front against during articles article about under what with where whose they have say says said will washington news today london opinion newspaper year there yesterday tomorrow been week byline before their them other news years month days amid back some here down sunday friday december make time while next world including than would states united according caption story daily stories read source pressreader page people post government president prime minister ministers latest takes again once every being now should change better amid against ruled appear report reports just most only says even much these another take what history city york newly planless""".split())
+          def words(s):
+              s=unicodedata.normalize("NFKC",s.replace('\xad',''))
+              return set(w.lower() for w in re.findall(r"[^\W\d_]{4,}",s) if w.lower() not in STOP)
+          def tokenize(row):
+              vals=words(row.get('title','')+' '+row.get("summary",""))
+              return vals | {w.lower() for w in row.get("terms",[]) if len(w)>3 and w.lower() not in STOP}
+          def matches(rows):
+              sets=[tokenize(x) for x in rows]
+              freq=collections.Counter(w for s in sets for w in s)
+              groups=[[i] for i in range(len(rows))]
+              scores={}
+              for i,j in itertools.combinations(range(len(rows)),2):
+                  a,b=sets[i],sets[j]
+                  shared={w for w in a&b if freq[w]<=max(3,len(rows)*.24)}
+                  if len(shared)<2: continue
+                  both=(a&words(rows[j].get('title','')))|(b&words(rows[i].get('title','')))
+                  weight=sum(1/math.sqrt(freq[w]) for w in shared)
+                  score=weight/math.sqrt(max(1,min(len(a),len(b))))
+                  if (both & shared or len(shared)>=3) and score>=.31:
+                      scores[i,j]=(score,sorted(shared))
+              # Complete linkage prevents two unrelated events from joining via one general story.
+              for (i,j),_ in sorted(scores.items(),key=lambda it:-it[1][0]):
+                  left=next(g for g in groups if i in g)
+                  right=next(g for g in groups if j in g)
+                  if left is right: continue
+                  if all(tuple(sorted((a,b))) in scores for a in left for b in right):
+                      left.extend(right)
+                      groups.remove(right)
+              return [(g,sorted({w for a,b in itertools.combinations(g,2) for w in scores[tuple(sorted((a,b)))][1]})) for g in groups if len({rows[i]["source"] for i in g})>=2]
+          
+          def rank(rows,date):
+              out=[]
+              for ids,terms in matches(rows):
+                  group=[rows[i] for i in ids]
+                  def merit(r):
+                      return (3*(r.get("page")==1)+2*(r.get('kind')=='report')+int(bool(r.get('author')))+int(r.get('access')=='extended')+int(r.get('date')==date))
+                  group.sort(key=merit,reverse=True)
+                  aspects={"outlets":min(3,len({r['source'] for r in group})),
+                           "front_page":3*int(any(r.get("page")==1 for r in group)),
+                           "same_day":2*int(all(r.get('date')==date for r in group)),
+                           "contrast":2*int({'opinion','report'}<=set(r.get('kind') for r in group))}
+                  out.append({"score":sum(aspects.values()),"basis":aspects,"matches":terms,
+                   "lead":group[0]['source'] if merit(group[0]) else None,"ids":[r['id'] for r in group]})
+              return sorted(out,key=lambda r:-r["score"])
+          def result(rows,date):
+              groups=rank(rows,date)
+              used=set(i for g in groups for i in g["ids"])
+              return dict(date=date,items=len(rows),outlets=len(set(r["source"] for r in rows)),clusters=groups,unmatched=[r["id"] for r in rows if r["id"] not in used])
+          if __name__=='__main__' and len(sys.argv)>1:
+              with open(sys.argv[1],encoding="utf-8") as f: batch=json.load(f)
+              print(json.dumps(result(batch["rows"],batch["date"]),ensure_ascii=False,indent=2))
+          import json, subprocess, time, urllib.request, urllib.error, urllib.robotparser
+          
+          host = "https://www.pressreader.com"
+          paths = ["/foryou"]
+          robots = urllib.robotparser.RobotFileParser()
+          request = urllib.request.Request(host + "/robots.txt", headers={"User-Agent":"FrontPageCheck/1.0"})
+          try:
+              with urllib.request.urlopen(request, timeout=20) as res:
+                  raw = res.read(1024*512).decode(errors="replace")
+                  print("robots.txt", res.status, res.headers.get_content_type())
+                  if "<html" in raw.lower() or "user-agent:" not in raw.lower():
+                      raise SystemExit("Could not verify public crawling rules")
+                  robots.parse(raw.splitlines())
+          except urllib.error.HTTPError as ex:
+              print("robots.txt status", ex.code)
+              if ex.code not in (404,410):
+                  raise SystemExit("Unable to confirm site access")
+              robots.parse([])
+          allowed = [p for p in paths if robots.can_fetch("FrontPageCheck", host+p) and robots.can_fetch("*",host+p)]
+          print("Permitted publication routes", allowed)
+          if not allowed:
+              raise SystemExit("Publication routes excluded by site rules")
+          
+          driver = subprocess.Popen(["chromedriver","--port=9515"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+          def call(path, data=None):
+              req = urllib.request.Request("http://localhost:9515/"+path,
+                  data=None if data is None else json.dumps(data).encode(),
+                  headers={"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(req,timeout=55) as r:
+                      return json.load(r)["value"]
+              except urllib.error.HTTPError as ex:
+                  info = json.load(ex)["value"]
+                  raise SystemExit("Browser: "+info["error"]+" "+info["message"].splitlines()[0][:110])
+          try:
+              for attempt in range(60):
+                  try:
+                      if call("status")["ready"]: break
+                  except urllib.error.URLError: pass
+                  time.sleep(.5)
+              else: raise SystemExit("Chrome driver startup timeout")
+              session = call("session",{"capabilities":{"alwaysMatch":{
+                  "browserName":"chrome","pageLoadStrategy":"eager",
+          
+                  "goog:chromeOptions":{"args":["--headless=new","--window-size=1500,2000","--lang=en-CA"]}}}})
+              base = "session/"+session["sessionId"]+"/"
+              call(base+"timeouts",{"pageLoad":42000})
+              def evaluate(script):
+                  return call(base+"execute/sync",{"script":script,"args":[]})
+              from urllib.parse import urlsplit
+              def visit(p):
+                  u=urlsplit(p)
+                  if u.netloc or not p.startswith("/") or p.startswith("//") or not all(robots.can_fetch(a,host+p) for a in ("FrontPageCheck","*")):
+                      print("Route excluded",u.path)
+                      return False
+                  call(base+"url",{"url":host+p})
+                  time.sleep(max(7,robots.crawl_delay("*") or 0))
+                  status=evaluate("""return {url:location.pathname,domain:location.hostname,gate:/access denied|captcha|verify you are human|just a moment|security check/i.test(document.title),len:document.body.innerText.length}""")
+                  print("Page",status)
+                  if status["domain"]!="www.pressreader.com" or status["gate"]: raise SystemExit("Stopped")
+                  return True
+              def click(css,i):
+                  n=evaluate("return [...document.querySelectorAll("+json.dumps(css)+")].filter(n=>n.offsetWidth)["+str(i)+"]")
+                  if n:
+                      key=next(iter(n.values()))
+                      call(base+"element/"+key+"/click",{})
+                      time.sleep(3)
+              if visit("/foryou"):
+                  rows=evaluate(r"""
+                      const clean=t=>(t||'').replace(/\u00ad/g,'').replace(/\s+/g,' ').trim();
+                      return [...document.querySelectorAll('.homefeed-content .article')].filter(n=>n.offsetWidth).slice(0,32).map((n,i)=>{
+                        let source=n.querySelector('.article-source');
+                        return {id:i,source:clean(source?.querySelector('img')?.alt||source?.title||source?.innerText),title:clean(n.querySelector('.article-title')?.innerText).replace(/^Article /,''),summary:clean(n.querySelector('.article-text')?.innerText).slice(0,320)};
+                      }).filter(r=>r.source&&r.title);
+                  """)
+                  if not rows:raise SystemExit("No dated feed captured")
+                  print("Feed items",len(rows))
+                  # Do not upload the feed, summaries, images or article text.
+                  print("Candidates",[(sorted([rows[i]['source'] for i in ids]),terms[:7]) for ids,terms in matches(rows)])
+                  print("Input indices",[(r["id"],r["source"]) for r in rows])
+                  # Check up to six cards with a visible title and no excerpt.
+                  for row in [r for r in rows if not r['summary']][:6]:
+                      i=evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article .article-title')].filter(n=>n.offsetWidth).findIndex(n=>n.innerText.replace(/\u00ad/g,'').replace(/\s+/g,' ').includes("""+json.dumps(row['title'])+"""))""")
+                      if i<0: continue
+                      click(".homefeed-content .article .article-title",i)
+                      detail=evaluate(r"""
+                        const el=document.querySelector('.pop-type-article .article.expanded');
+                        if(!el)return null;
+                        const clean=t=>(t||'').replace(/\u00ad/g,'').replace(/\s+/g,' ').trim();
+                        const ps=[...el.querySelectorAll('.article-content p')].filter(n=>n.offsetWidth&&n.offsetHeight);
+                        return {title:clean(el.querySelector('.article-title')?.innerText),summary:ps.map(n=>clean(n.innerText)).join(' ').slice(0,450),count:ps.length};
+                      """)
+                      if detail and row['title'] in detail['title']:
+                          row['summary']=detail['summary']
+                          print("Checked",row['id'],detail['count'])
+                      call(base+"actions",{"actions":[{"type":"key","id":"keyboard","actions":[{"type":"keyDown","value":"\ue00c"},{"type":"keyUp","value":"\ue00c"}]}]})
+                      time.sleep(max(1,robots.crawl_delay("*") or 0))
+                      if evaluate("return !!document.querySelector('.pop-type-article')"): break
+                  print("Matches",[(sorted([rows[i]['id'] for i in ids]),terms[:7]) for ids,terms in matches(rows)])
+          finally:
+              driver.terminate()
+          PY
