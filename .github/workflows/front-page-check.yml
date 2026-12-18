@@ -48,7 +48,12 @@ jobs:
                   info = json.load(ex)["value"]
                   raise SystemExit("Browser: "+info["error"]+" "+info["message"].splitlines()[0][:110])
           try:
-              time.sleep(1)
+              for attempt in range(60):
+                  try:
+                      if call("status")["ready"]: break
+                  except urllib.error.URLError: pass
+                  time.sleep(.5)
+              else: raise SystemExit("Chrome driver startup timeout")
               session = call("session",{"capabilities":{"alwaysMatch":{
                   "browserName":"chrome","pageLoadStrategy":"eager",
                   "goog:loggingPrefs":{"performance":"ALL"},
