@@ -57,6 +57,11 @@ if _lang and _lang != 'fr':
         if re.search(r'bb-(credits|edition|author|colophon)', n):
             m = re.search(r'\w[ \u00a0\u202f]+[;:!?]', re.sub(r'<[^>]+>', '', t.split('<body', 1)[-1]))
             if m: F('FRONTPUNCT', f'{n}: {m.group(0)!r}')
+# MOJIBAKE: UTF-8 text decoded as cp1252/latin-1 (e.g. "Ã¨" for "è", "â€™" for "’")
+_moj = re.compile(r'Ã[\u00a0-\u00bf]|â€[\u0080-\u00bf\u2018-\u203a]|Â[\u00a0-\u00bf]')
+for n, t in xh.items():
+    m = _moj.search(strip(t))
+    if m: F('MOJIBAKE', f'{n}: {m.group(0)!r}')
 # CAPTION
 for n, t in xh.items():
     if '<figcaption' in t and not re.search(r'bb-?author', n): F('CAPTION', f'{n}: figcaption')
