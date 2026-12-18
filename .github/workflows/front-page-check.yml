@@ -12,6 +12,9 @@ jobs:
       - name: Inspect public publication pages without retaining content
         shell: bash
         run: |
+          if ! command -v tesseract >/dev/null; then
+            sudo apt-get -qq install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng || echo 'Optional OCR check unavailable'
+          fi
           python3 -u - <<'PY'
           import json, subprocess, time, urllib.request, urllib.error, urllib.robotparser
 
@@ -63,6 +66,12 @@ jobs:
               def evaluate(script):
                   return call(base+"execute/sync",{"script":script,"args":[]})
               call(base+"goog/cdp/execute",{"cmd":"Emulation.setDeviceMetricsOverride","params":{"width":1500,"height":2400,"deviceScaleFactor":2.25,"mobile":False}})
+              import datetime, base64, shutil, re, os, csv, io
+              from urllib.parse import urlsplit, parse_qsl
+              os.environ["OMP_THREAD_LIMIT"]="1"
+              today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-7))).strftime("%d %b %Y").lstrip("0")
+              seen = set()
+              print("Requested issue date", today)
               for p in allowed:
                   print("Opening",p)
                   call(base+"url", {"url":host+p})
@@ -70,27 +79,41 @@ jobs:
                   entries = [json.loads(x["message"])["message"] for x in call(base+"log",{"type":"performance"})]
                   statuses = [int(x["params"]["response"]["status"]) for x in entries if x["method"]=="Network.responseReceived" and x["params"]["type"]=="Document" and x["params"]["response"]["url"].startswith(host+"/")]
                   print("Document HTTP status",statuses[:5])
-                  result = evaluate(r"""
-                    const body=document.body?.innerText || "";
-                    const gated=/just a moment|access denied|verify you are human|checking your browser|blocked|captcha|security check|unusual traffic|attention required/i.test(document.title+" "+body.slice(0,800));
-                    const visible=n=>n.getBoundingClientRect().width>0&&n.getBoundingClientRect().height>0;
-                    const photos=Array.from(document.images).filter(i=>visible(i)&&i.naturalHeight>i.naturalWidth&&i.naturalWidth>120);
-                    const images=photos.map(i=>({width:i.naturalWidth,height:i.naturalHeight,cover:/cover|front.?page|page 1/i.test(i.className+" "+i.alt+" "+i.src.split('?')[0])})).sort((a,b)=>b.width-a.width);
-                    return {sameSite:location.hostname==='www.pressreader.com',expectedTitle:/Vancouver Sun|The Guardian/i.test(document.title),gated,
-                      dateShown:/18 Dec(?:ember)? 2026|Dec(?:ember)? 18,? 2026|2026-12-18/i.test(body),
-                      hasBody:body.length>120,images:images.slice(0,4),canvases:document.querySelectorAll("canvas").length,
-                      metadataImage:!!document.querySelector('meta[property="og:image"]')};
-                  """)
-                  print("Public page",result)
-                  if result["gated"] or (statuses and statuses[0] in (401,403,429)):
-                      raise SystemExit("Site access restricted, stopping")
-                  print("Cards",evaluate(r"""
-                    return [...document.querySelectorAll('img.page-img')].filter(n=>n.offsetWidth>0&&n.naturalWidth>0).slice(0,14).map(n=>{
-                      let e=n;
-                      for(let i=0;i<7&&e&&!(e.innerText||'').match(/\d{1,2} [A-Za-z]{3} 20\d\d/);i++)e=e.parentElement;
-                      return [n.naturalWidth,n.naturalHeight,e?.className,(e?.innerText||'').slice(0,65),n.closest('a')?.pathname||e?.querySelector('a')?.pathname]
+                  if not statuses or statuses[0]!=200 or evaluate("return /captcha|access denied|just a moment|verify you are human/i.test(document.title) || location.hostname!=='www.pressreader.com'"):
+                      raise SystemExit("Catalogue unavailable")
+                  cards=evaluate(r"""
+                    return [...document.querySelectorAll('img.page-img')].filter(n=>n.offsetWidth>0&&n.naturalWidth>0).map(n=>{
+                      let e=n.closest('.page2'), lines=(e?.innerText||'').split('\n');
+                      return [lines[1],lines[2],n.naturalWidth,n.naturalHeight,n.closest('a')?.pathname||e?.querySelector('a')?.pathname,n.currentSrc];
                     })
-                  """))
+                  """)
+                  for title,date,w,h,path,src in cards:
+                      if date!=today or not title or title in seen or w<300 or h<w or not (path or "").startswith("/newspapers/n/"): continue
+                      if len(seen)>=12 or (p==paths[0] and len(seen)>=4): break
+                      u=urlsplit(src)
+                      if not u.hostname or u.scheme!="https" or not u.hostname.endswith((".prcdn.co",".pressreader.com",".pressdisplay.com")): continue
+                      public=bool(re.fullmatch(r"/[A-Za-z0-9./_-]{1,100}",u.path) and not re.search(r"[a-zA-Z0-9_-]{40,}",u.path) and all(k.lower() in {"page","width","height","scale","size","quality","file","issue","cid","w","h","retina","mode","type","format","background","origin","region","dpi","ver","aspect"} and re.fullmatch("[0-9.,-]{1,32}",v) for k,v in parse_qsl(u.query,keep_blank_values=True)) and not u.fragment and not u.username)
+                      meta={"title":title[:65],"size":[w,h],"page":path,"origin":u.hostname,"public_src":src if public else None}
+                      # Read only the already displayed, successful image response, without a new request.
+                      for x in reversed(entries):
+                          if x["method"]!="Network.responseReceived": continue
+                          v=x["params"]
+                          if v["type"]!="Image" or v["response"]["url"]!=src or v["response"]["status"]!=200: continue
+                          try:
+                              d=call(base+"goog/cdp/execute",{"cmd":"Network.getResponseBody","params":{"requestId":v["requestId"]}})
+                          except SystemExit: continue
+                          if not d["base64Encoded"]: continue
+                          raw=base64.b64decode(d["body"])
+                          meta["bytes"]=len(raw)
+                          if shutil.which("tesseract"):
+                              ocr=subprocess.run(["tesseract","stdin","stdout","--psm","11","tsv"],input=raw,capture_output=True,timeout=15)
+                              rows=csv.DictReader(io.StringIO(ocr.stdout.decode(errors="replace")),delimiter="\t",quoting=csv.QUOTE_NONE)
+                              meta["large_words"]=sum(1 for row in rows if len(row["text"] or "")>=3 and float(row["conf"])>=75 and int(row["height"])>=10)
+                          seen.add(title)
+                          break
+                      print("Preview",json.dumps(meta,ensure_ascii=False))
+              print("Distinct preview files verified",len(seen))
+              if not seen: raise SystemExit("No dated preview bytes verified")
           finally:
               driver.terminate()
           PY
