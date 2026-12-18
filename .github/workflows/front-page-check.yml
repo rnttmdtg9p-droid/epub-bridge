@@ -71,6 +71,7 @@ jobs:
               os.environ["OMP_THREAD_LIMIT"]="1"
               today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-7))).strftime("%d %b %Y").lstrip("0")
               seen = set()
+              links=[]
               print("Requested issue date", today)
               for p in allowed:
                   print("Opening",p)
@@ -92,7 +93,7 @@ jobs:
                       if len(seen)>=12 or (p==paths[0] and len(seen)>=4): break
                       u=urlsplit(src)
                       if not u.hostname or u.scheme!="https" or not u.hostname.endswith((".prcdn.co",".pressreader.com",".pressdisplay.com")): continue
-                      public=bool(re.fullmatch(r"/[A-Za-z0-9./_-]{1,100}",u.path) and not re.search(r"[a-zA-Z0-9_-]{40,}",u.path) and all(k.lower() in {"page","width","height","scale","size","quality","file","issue","cid","w","h","retina","mode","type","format","background","origin","region","dpi","ver","aspect"} and re.fullmatch("[0-9.,-]{1,32}",v) for k,v in parse_qsl(u.query,keep_blank_values=True)) and not u.fragment and not u.username)
+                      public=bool(re.fullmatch(r"https://t\.prcdn\.co/img\?file=[A-Za-z0-9]{4}"+datetime.datetime.strptime(today,"%d %b %Y").strftime("%Y%m%d")+r"[0-9]{14}&page=1&width=\d{3,4}&retina=2",src))
                       meta={"title":title[:65],"size":[w,h],"page":path,"origin":u.hostname,"public_src":src if public else None}
                       # Read only the already displayed, successful image response, without a new request.
                       for x in reversed(entries):
@@ -109,11 +110,25 @@ jobs:
                               ocr=subprocess.run(["tesseract","stdin","stdout","--psm","11","tsv"],input=raw,capture_output=True,timeout=15)
                               rows=csv.DictReader(io.StringIO(ocr.stdout.decode(errors="replace")),delimiter="\t",quoting=csv.QUOTE_NONE)
                               meta["large_words"]=sum(1 for row in rows if len(row["text"] or "")>=3 and float(row["conf"])>=75 and int(row["height"])>=10)
+                          if public: links.append(src)
                           seen.add(title)
                           break
                       print("Preview",json.dumps(meta,ensure_ascii=False))
               print("Distinct preview files verified",len(seen))
               if not seen: raise SystemExit("No dated preview bytes verified")
+              checks=evaluate("""
+                  window.testLinks=[];
+                  for(const src of """+json.dumps(links)+"""){
+                    const i=new Image();
+                    i.referrerPolicy="no-referrer";
+                    i.crossOrigin="anonymous";
+                    i.src=src;
+                    window.testLinks.push(i);
+                  }
+                  return window.testLinks.length
+              """)
+              time.sleep(4)
+              print("Anonymous links with browser download support",evaluate("return window.testLinks.map(i=>i.naturalWidth)"))
           finally:
               driver.terminate()
           PY
