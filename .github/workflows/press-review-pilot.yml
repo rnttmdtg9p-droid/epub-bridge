@@ -15,7 +15,7 @@ jobs:
           """Press review pilot. Only publication metadata and event-matching terms are exported."""
           import collections, datetime, itertools, json, re, sys, math, unicodedata
           
-          STOP=set("""this that those then from into after were could when first also more house last over between front against during articles article about under what with where whose they have say says said will washington news today london opinion newspaper year there yesterday tomorrow been week byline before their them other news years month days amid back some here down sunday friday december make time while next world including than would states united according caption story daily stories read source pressreader page people post government president prime minister ministers latest takes again once every being now should change better amid against ruled appear report reports just most only says even much these another take what history city york newly planless""".split())
+          STOP=set("""this that those then from into after were could when first also more house last over between front against during articles article about under what with where whose they have say says said will washington news today london opinion newspaper year there yesterday tomorrow been week byline before their them other news years month days amid back some here down sunday friday december make time while next world including than would states united according caption story daily stories read source pressreader page people post government president prime minister ministers latest takes again once every being now should change better amid against ruled appear report reports just most only says even much these another take what history city york newly billion million trillion deal chief million company companies""".split())
           def words(s):
               s=unicodedata.normalize("NFKC",s.replace('\xad',''))
               return set(w.lower() for w in re.findall(r"[^\W\d_]{4,}",s) if w.lower() not in STOP)
@@ -64,9 +64,6 @@ jobs:
               groups=rank(rows,date)
               used=set(i for g in groups for i in g["ids"])
               return dict(date=date,items=len(rows),outlets=len(set(r["source"] for r in rows)),clusters=groups,unmatched=[r["id"] for r in rows if r["id"] not in used])
-          if __name__=='__main__' and len(sys.argv)>1:
-              with open(sys.argv[1],encoding="utf-8") as f: batch=json.load(f)
-              print(json.dumps(result(batch["rows"],batch["date"]),ensure_ascii=False,indent=2))
           import json, subprocess, time, urllib.request, urllib.error, urllib.robotparser
           
           host = "https://www.pressreader.com"
@@ -166,6 +163,36 @@ jobs:
                       time.sleep(max(1,robots.crawl_delay("*") or 0))
                       if evaluate("return !!document.querySelector('.pop-type-article')"): break
                   print("Matches",[(sorted([rows[i]['id'] for i in ids]),terms[:7]) for ids,terms in matches(rows)])
+                  # Check print metadata only for the proposed pairs, capped at six articles.
+                  import os
+                  issue_date=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-7))).date().isoformat()
+                  for idx in [i for g,_ in matches(rows) for i in g][:6]:
+                      row=rows[idx]
+                      i=evaluate(r"""return [...document.querySelectorAll('.homefeed-content .article .article-title')].filter(n=>n.offsetWidth).findIndex(n=>n.innerText.replace(/\u00ad/g,'').replace(/\s+/g,' ').includes("""+json.dumps(row['title'])+"""))""")
+                      if i<0:continue
+                      click(".homefeed-content .article .article-title",i)
+                      detail=evaluate(r"""
+                          const el=document.querySelector('.pop-type-article');
+                          if(!el)return null;
+                          const clean=t=>(t||'').replace(/\u00ad/g,'').replace(/\s+/g,' ').trim();
+                          const get=s=>clean(el.querySelector(s)?.innerText);
+                          return {title:get('.article-title'),footer:get('.article-fromsource'),credit:get('.article-byline').split(/\d{1,2} [A-Za-z]{3} 20\d\d/)[0].slice(0,85),paras:el.querySelectorAll('.article.expanded .article-content p').length}
+                      """)
+                      if detail and row['title'] in detail['title']:
+                          m=re.search(r'(\d{1,2} \w{3} 20\d\d) Page (\d+)',detail["footer"])
+                          if m:
+                              row.update(page=int(m[2]),date=datetime.datetime.strptime(m[1],"%d %b %Y").date().isoformat())
+                          row["author"]=detail["credit"].strip()
+                          row["access"]="extended" if detail["paras"]>=10 else "excerpt" if detail["paras"] else "unverified"
+                          print("Placement",row["id"],row.get("date"),row.get("page"),row["access"])
+                      call(base+"actions",{"actions":[{"type":"key","id":"keyboard","actions":[{"type":"keyDown","value":"\ue00c"},{"type":"keyUp","value":"\ue00c"}]}]})
+                      time.sleep(max(1,robots.crawl_delay("*") or 0))
+                      if evaluate("return !!document.querySelector('.pop-type-article')"):break
+                  print("Draft order",json.dumps(result(rows,issue_date),ensure_ascii=False))
+                  if os.getenv("PRESS_FOLD_OUTPUT"):
+                      safe=[{k:v for k,v in r.items() if k!="summary"} | {"terms":sorted(words(r["summary"]))} for r in rows]
+                      with open(os.environ["PRESS_FOLD_OUTPUT"],"x",encoding="utf-8") as f:
+                          json.dump({"date":issue_date,"rows":safe},f,ensure_ascii=False,indent=2)
           finally:
               driver.terminate()
           PY
