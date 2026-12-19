@@ -58,3 +58,8 @@ Rules: layout and medium not in the last 4, ground not in the last 3, at most 1 
 the last 2 (top-centre at most once in 5), type class and title position not in the last 2. The gate checks the plan
 (COVERPLAN), the last 8 thumbnails (COVERSIM) and pale-ground streaks (COVERPALE). `covplan.py seed` records covers
 made outside the planner (old lines).
+
+## German (de)
+tpl_de (Warum Klassiker lesen?), bbbuild_de.py, mkgen_de.py, bbqa_de.py, gwrite_de.py, depg.sh. Labels and texts copied from the
+delivered German expansion books (e.g. 399). Cover rotation log production/cover_plans/de.jsonl seeded with drive covers 379–399.
+Drive folder german_expansion/ (lowercase contents.txt). See docs/briefs/builder-ready.md, German section.

@@ -39,3 +39,19 @@ Per book:
 Toolkit bugs: fix in your book dir, drop a patch + one-line note in /mnt/project-files/production/patches/. Don't edit shared tools.
 Status: one short line per 5 books. After ~30 books or 24 h, write a handoff note to
 /mnt/project-files/production/handoff/<owner>.md (open claims, lessons) and tell the coordinator, who starts a fresh thread.
+
+## German (`de`, Deutsche Sammlung) — from 2026-12-19
+Same steps with `de` in place of `it` (queue/de, recent_covers/de, `covplan.py plan de $N`, `finish.sh de`, `stage de`).
+- Build dir /home/user/W/b/de$N. PG fetch: `bash $B/tools/depg.sh $N PGID` (dl/pg.html + headings). Writer: `gwrite_de.py cfg.json`
+  (lang de; keeps »…« / „…“ as printed; ENDE ends a section). Other recipes (parts_it.py, pgplay_it.py, pgfn_it.py post …) are
+  language-neutral and work on de books. Builder `bbbuild_de.py`, `mkgen_de.py`, `bbqa_de.py` are called by finish.sh.
+- meta.json as for Italian plus: `"rank": N` (series position), `"genre": "Roman"|"Erzählungen"|"Novelle"|"Drama"|"Gedichte"|...`
+  (Impressum line), `"author_heading": "Über die Autorin"` for women, `"credits"` in German ("Gustav Meyrink, <i>Titel</i>. Ort,
+  Verlag, Jahr. <a href=\"https://www.gutenberg.org/ebooks/N\">Project Gutenberg, Nr. N</a>."). auth.html / ed.html / desc.html in
+  German; portrait.json credit starts with the sitter and source ("Fotografie, 1910. <a ...>Bildnachweis</a>.").
+- Front/back matter matches the 225 German books already on the drives: Umschlag, Titelseite (Deutsche Sammlung), Zur Ausgabe,
+  Weitere Bücher entdecken, Über den Autor, Inhalt, Quellen und Bildnachweise, Warum Klassiker lesen? (Jamie Leigh), Impressum.
+- File name `NNN_Author_Title-words_DE.epub` (ASCII: ä->ae, ö->oe, ü->ue, ß->ss). stage line "Title — Author".
+- Sources: gutenberg.org German, de.wikisource, Zeno.org (plain text only, no Zeno apparatus), TextGrid. NOT projekt-gutenberg.org
+  (Spiegel) and NOT Liber Liber.
+- Before claiming, check the rank is not already on the drive (Delivery marked the 225 drive books delivered on 12-19).

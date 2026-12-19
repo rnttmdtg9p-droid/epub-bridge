@@ -94,7 +94,8 @@ opf = next((t for n, t in txt.items() if n.endswith('.opf')), '')
 lang = (re.search(r'<dc:language>([a-z]{2})', opf) or [None, ''])[1]
 navt = next((t for n, t in xh.items() if n.endswith('nav.xhtml')), '')
 FOREIGN = {'it': ['Cubierta', 'Portada', 'Couverture', 'Cover</a>'], 'fr': ['Cubierta', 'Portada', 'Copertina', 'Cover</a>'],
-           'es': ['Copertina', 'Frontespizio', 'Couverture', 'Cover</a>'], 'en': ['Cubierta', 'Portada', 'Copertina', 'Couverture']}
+           'es': ['Copertina', 'Frontespizio', 'Couverture', 'Cover</a>'], 'en': ['Cubierta', 'Portada', 'Copertina', 'Couverture'],
+           'de': ['Cubierta', 'Portada', 'Copertina', 'Frontespizio', 'Couverture', 'Cover</a>', 'Indice']}
 for w in FOREIGN.get(lang, []):
     if w in navt: W('NAVLANG', f'nav.xhtml has {w!r} in a {lang} book')
 # DISCO
