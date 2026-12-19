@@ -129,11 +129,15 @@ for n, t in sorted(xh.items()):
 for n, t in txt.items():
     if '﻿' in t or '⁠' in t: F('BOM', n)
     if n.endswith('.css') and re.search(r'text-align\s*:\s*justify', t): F('JUSTIFY', n)
+# own rank (rebuild of an already-staged/delivered book): skip its own usedfonts line and recent cover
+if not SELF and PLAN and os.path.exists(PLAN):
+    try: SELF = str(json.load(open(PLAN)).get('nnn') or '') or None
+    except Exception: pass
 # FONTPAIR
 if FONTS and USED:
     key = re.sub(r'\s+', ' ', FONTS.strip().lower())
     for uf in [u for pat in USED.split(',') for u in glob.glob(pat)]:
-        hit = next((l for l in open(uf, encoding='utf-8', errors='replace') if key and key in re.sub(r'\s+', ' ', l.lower())), None)
+        hit = next((l for l in open(uf, encoding='utf-8', errors='replace') if key and key in re.sub(r'\s+', ' ', l.lower()) and not (SELF and PLANG and f'({PLANG.upper()} {int(SELF):03d} ' in l)), None)
         if hit: F('FONTPAIR', f'{FONTS} already used ({os.path.basename(uf)}): {hit.strip()[:80]}'); break
 # FRONTDROP
 if any(n.endswith('/part-1.xhtml') for n in names):

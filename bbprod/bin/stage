@@ -35,7 +35,9 @@ rel = dict(lang=L, rank=N, file=os.path.basename(F), sha=sha, title_line=LINE, f
            contents_line=f"{os.path.basename(F)}\t{ISBN}\t{N} {LINE}" + (f" ({TERR})" if TERR else ''), owner=OWNER,
            staged_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
 json.dump(rel, open(f'{O}/{N}.release.json', 'w'), ensure_ascii=False, indent=1)
-if not REBUILD:
-  with open(f'{P}/usedfonts_{L}.txt', 'a', encoding='utf-8') as f: f.write(f"{FP} ({L.upper()} {N} {LINE.split(' — ')[0]})\n")
+_uf = f'{P}/usedfonts_{L}.txt'
+_mine = os.path.exists(_uf) and any(f'({L.upper()} {N} ' in l for l in open(_uf, encoding='utf-8'))
+if not REBUILD and not _mine:
+  with open(_uf, 'a', encoding='utf-8') as f: f.write(f"{FP} ({L.upper()} {N} {LINE.split(' — ')[0]})\n")
 subprocess.run([os.path.join(BIN, 'q'), 'done', L, N, OWNER, os.path.basename(F), sha])
 print('STAGED', N, os.path.basename(F), sha)
