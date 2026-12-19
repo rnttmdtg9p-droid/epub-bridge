@@ -108,9 +108,11 @@ seen = {}
 for n, t in sorted(xh.items()):
     if re.search(r'/bb-', n) or 'nav' in n: continue
     paras = [strip(p) for p in re.findall(r'<p[^>]*>(.*?)</p>', t, re.S)]
+    verse = {strip(p) for p in re.findall(r'<p class="bb-verse"[^>]*>(.*?)</p>', t, re.S)}
     for p in paras:
         if len(p) >= 120:
-            if p in seen and seen[p] != n: F('DUP', f'paragraph in {seen[p]} repeated in {n}: {p[:60]!r}')
+            if p in seen and seen[p] != n and p in verse: W('DUP', f'verse refrain in {seen[p]} repeated in {n}: {p[:60]!r}')
+            elif p in seen and seen[p] != n: F('DUP', f'paragraph in {seen[p]} repeated in {n}: {p[:60]!r}')
             elif p in seen: W('DUP', f'paragraph repeated in {n} (refrain?): {p[:60]!r}')
             seen.setdefault(p, n)
     for a, b in zip(paras, paras[1:]):
