@@ -55,3 +55,4 @@ Same steps with `de` in place of `it` (queue/de, recent_covers/de, `covplan.py p
 - Sources: gutenberg.org German, de.wikisource, Zeno.org (plain text only, no Zeno apparatus), TextGrid. NOT projekt-gutenberg.org
   (Spiegel) and NOT Liber Liber.
 - Before claiming, check the rank is not already on the drive (Delivery marked the 225 drive books delivered on 12-19).
+- Plays: gwrite drops everything before the first chapter heading, so the cast list (Personen) is lost. Insert a "Personen" section (cast lines as bb-scene-cast) before building (Builder A, 12-19: 142/164 had to be redone).
