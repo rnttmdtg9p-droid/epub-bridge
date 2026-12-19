@@ -1,0 +1,15 @@
+import sys,zipfile,re,json,glob,os
+# usage: getauth.py AUTHORKEY OUTDIR  (newest epub in epubs/ matching key)
+key,out=sys.argv[1],sys.argv[2]
+fs=sorted(glob.glob(f'/mnt/project-files/spanish-expansion/epubs/*{key}*_ES.epub'),key=lambda f:os.path.basename(f))
+f=fs[-1]; print(f)
+z=zipfile.ZipFile(f)
+a=z.read('OEBPS/text/bb-author.xhtml').decode(); c=z.read('OEBPS/text/bb-credits.xhtml').decode()
+alt=re.search(r'<img [^>]*alt="([^"]*)"',a).group(1); cap=re.search(r'<figcaption>(.*?)</figcaption>',a).group(1)
+cr=re.search(r'Retrato del autor\.</strong> (.*?)</p>',c,re.S).group(1)
+body=a[a.index('</figure>')+9:a.index('</section>')].strip()
+os.makedirs(out,exist_ok=True)
+open(out+'/portrait.jpg','wb').write(z.read('OEBPS/images/portrait.jpg'))
+json.dump({'alt':alt,'cap':cap,'credit':cr},open(out+'/portrait.json','w'),ensure_ascii=False)
+open(out+'/auth.html','w').write(body)
+print(cap,'|',cr)

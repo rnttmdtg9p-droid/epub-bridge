@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""bbprod queue: one JSON file per title + atomic claim dirs. No shared file is ever rewritten by two threads.
+
+Layout (QROOT, default /mnt/project-files/production/queue):
+  QROOT/<lang>/NNN.json        title record (written by its current owner only; atomic tmp+rename)
+  QROOT/_claims/<lang>/NNN/    claim dir (os.mkdir = atomic); contains owner.txt
+Types: ready | ocr | translate | merge | play-verse
+States: new -> prepped -> claimed -> built -> delivered ; or held | skipped | legacy (owned by a pre-bbprod line; do not take)
+Commands:
+  q init LANG SHEET.tsv            seed records from "rank<TAB>title<TAB>author<TAB>died" (skips existing)
+  q ls LANG [--state S] [--type T] [--owner O]
+  q show LANG NNN
+  q set LANG NNN key=value ...     dotted keys ok (source.kind=pg); value parsed as JSON when possible
+  q next LANG --types ready,play-verse --from top|bottom   print first prepped, unclaimed rank (no claim)
+  q claim LANG NNN OWNER           claim (fails if taken); state -> claimed
+  q take LANG OWNER --types ... --from top|bottom   next + claim in one step, prints rank
+  q release LANG NNN OWNER [--state prepped|held|skipped] [--note TEXT]
+  q done LANG NNN OWNER FILE SHA   state -> built (waiting for delivery)
+  q delivered LANG NNN FILE        state -> delivered (Delivery thread)
+  q stale LANG [--hours 3] [--fix] list/release claims with no update for N hours
+  q holds [LANG]                   held titles with their notes (for one decision card)
+  q stats LANG
+"""
+import os, sys, json, time, re, socket, argparse, glob
+QROOT = os.environ.get('BBQ', '/mnt/project-files/production/queue')
+TYPES = {'ready', 'ocr', 'translate', 'merge', 'play-verse'}
+STATES = ['new', 'prepped', 'claimed', 'built', 'delivered', 'held', 'skipped', 'legacy']
+now = lambda: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+def rp(lang, n): return os.path.join(QROOT, lang, f'{int(n):03d}.json')
+def cp(lang, n): return os.path.join(QROOT, '_claims', lang, f'{int(n):03d}')
+
+def load(lang, n):
+    p = rp(lang, n)
+    for i in range(5):
+        try: return json.load(open(p, encoding='utf-8'))
+        except json.JSONDecodeError: time.sleep(1)
+    raise SystemExit(f'cannot read {p}')
+
+def save(rec, note=None):
+    rec['updated_at'] = now()
+    if note: rec.setdefault('history', []).append(f"{now()} {note}")
+    p = rp(rec['lang'], rec['rank']); tmp = f"{p}.{os.getpid()}.tmp"
+    with open(tmp, 'w', encoding='utf-8') as f: json.dump(rec, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, p)
+
+def records(lang):
+    out = []
+    for p in sorted(glob.glob(os.path.join(QROOT, lang, '[0-9]*.json'))):
+        try: out.append(json.load(open(p, encoding='utf-8')))
+        except Exception: pass
+    return out
+
+def claim_owner(lang, n):
+    try: return open(os.path.join(cp(lang, n), 'owner.txt')).read().strip()
+    except FileNotFoundError: return None
+
+def claim(lang, n, owner):
+    os.makedirs(os.path.join(QROOT, '_claims', lang), exist_ok=True)
+    try: os.mkdir(cp(lang, n))
+    except FileExistsError: return False
+    open(os.path.join(cp(lang, n), 'owner.txt'), 'w').write(owner)
+    time.sleep(2)  # cross-container safety: re-read before trusting the claim
+    if claim_owner(lang, n) != owner: return False
+    rec = load(lang, n)
+    if rec['state'] not in ('prepped', 'new'):
+        _unclaim(lang, n); return False
+    rec.update(state='claimed', owner=owner, claimed_at=now()); save(rec, f'claimed by {owner}')
+    return True
+
+def _unclaim(lang, n):
+    d = cp(lang, n)
+    for f in glob.glob(d + '/*'): os.remove(f)
+    try: os.rmdir(d)
+    except FileNotFoundError: pass
+
+def setkey(rec, k, v):
+    try: v = json.loads(v)
+    except Exception: pass
+    cur = rec; parts = k.split('.')
+    for x in parts[:-1]: cur = cur.setdefault(x, {})
+    cur[parts[-1]] = v
+
+def pick(lang, types, frm):
+    rs = [r for r in records(lang) if r['state'] == 'prepped' and r.get('type') in types and not claim_owner(lang, r['rank'])]
+    rs.sort(key=lambda r: int(r['rank']), reverse=(frm == 'bottom'))
+    return rs
+
+def main():
+    a = sys.argv[1:]
+    if not a: print(__doc__); return
+    cmd, rest = a[0], a[1:]
+    def opt(name, default=None):
+        if name in rest:
+            i = rest.index(name); v = rest[i + 1]; del rest[i:i + 2]; return v
+        return default
+    if cmd == 'init':
+        lang, sheet = rest[0], rest[1]; os.makedirs(os.path.join(QROOT, lang), exist_ok=True); k = 0
+        for line in open(sheet, encoding='utf-8'):
+            f = [x.strip() for x in line.rstrip('\n').split('\t')]
+            if not f or not f[0].isdigit(): continue
+            if os.path.exists(rp(lang, f[0])): continue
+            rec = dict(lang=lang, rank=int(f[0]), title=f[1], author=f[2] if len(f) > 2 else '', died=f[3] if len(f) > 3 else '',
+                       type=None, state='new', source={}, portrait={}, plates={}, content={}, owner=None, created_at=now())
+            save(rec, 'seeded'); k += 1
+        print('seeded', k)
+    elif cmd == 'ls':
+        lang = rest[0]; st = opt('--state'); ty = opt('--type'); ow = opt('--owner')
+        for r in records(lang):
+            if st and r['state'] != st: continue
+            if ty and r.get('type') != ty: continue
+            if ow and r.get('owner') != ow: continue
+            print(f"{r['rank']:03d}\t{r['state']}\t{r.get('type') or '-'}\t{r.get('owner') or '-'}\t{r['title']} — {r['author']}")
+    elif cmd == 'show': print(json.dumps(load(rest[0], rest[1]), ensure_ascii=False, indent=1))
+    elif cmd == 'set':
+        lang, n = rest[0], rest[1]; rec = load(lang, n)
+        for kv in rest[2:]:
+            k, _, v = kv.partition('='); setkey(rec, k, v)
+        if rec.get('type') and rec['type'] not in TYPES: raise SystemExit(f"bad type {rec['type']}")
+        if rec['state'] not in STATES: raise SystemExit(f"bad state {rec['state']}")
+        save(rec, 'set ' + ' '.join(rest[2:])[:200])
+    elif cmd in ('next', 'take'):
+        lang = rest[0]; owner = rest[1] if cmd == 'take' else None
+        types = set((opt('--types', 'ready') or '').split(',')); frm = opt('--from', 'top')
+        for r in pick(lang, types, frm):
+            if cmd == 'next': print(f"{r['rank']:03d}"); return
+            if claim(lang, r['rank'], owner): print(f"{r['rank']:03d}"); return
+        sys.exit(3)
+    elif cmd == 'claim':
+        ok = claim(rest[0], rest[1], rest[2]); print('claimed' if ok else 'TAKEN'); sys.exit(0 if ok else 2)
+    elif cmd == 'release':
+        lang, n, owner = rest[0], rest[1], rest[2]; st = opt('--state', 'prepped'); note = opt('--note', '')
+        if claim_owner(lang, n) not in (owner, None): raise SystemExit(f'claimed by {claim_owner(lang, n)}, not {owner}')
+        rec = load(lang, n); rec.update(state=st, owner=None)
+        if note: rec.setdefault('content', {}); rec['hold_note'] = note
+        save(rec, f'released by {owner} -> {st} {note}'); _unclaim(lang, n)
+    elif cmd == 'done':
+        lang, n, owner, fn, sha = rest[:5]; rec = load(lang, n)
+        if rec.get('owner') != owner: raise SystemExit('not owner')
+        rec.update(state='built', file=fn, sha=sha); save(rec, f'built {fn} {sha}')
+    elif cmd == 'delivered':
+        lang, n, fn = rest[:3]; rec = load(lang, n); rec.update(state='delivered', file=fn, delivered_at=now())
+        save(rec, 'delivered'); _unclaim(lang, n)
+    elif cmd == 'stale':
+        lang = rest[0]; h = float(opt('--hours', '3')); fix = '--fix' in rest
+        for d in glob.glob(os.path.join(QROOT, '_claims', lang, '*')):
+            n = os.path.basename(d); rec = load(lang, n)
+            age = (time.time() - os.path.getmtime(rp(lang, n))) / 3600
+            if rec['state'] == 'claimed' and age > h:
+                print(f'{n}\t{rec.get("owner")}\t{age:.1f}h')
+                if fix: rec.update(state='prepped', owner=None); save(rec, 'stale claim released'); _unclaim(lang, n)
+    elif cmd == 'holds':
+        langs = rest[:1] or [os.path.basename(x) for x in glob.glob(QROOT + '/*') if not x.endswith('_claims')]
+        for L in langs:
+            for r in records(L):
+                if r['state'] == 'held': print(f"{L}\t{r['rank']:03d}\t{r['title']} — {r['author']}\t{r.get('hold_note','')}")
+    elif cmd == 'stats':
+        from collections import Counter
+        rs = records(rest[0]); print(dict(Counter(r['state'] for r in rs))); print(dict(Counter(r.get('type') for r in rs if r['state'] in ('new','prepped'))))
+    else: print(__doc__); sys.exit(1)
+
+if __name__ == '__main__': main()
