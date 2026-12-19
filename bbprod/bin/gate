@@ -98,6 +98,11 @@ FOREIGN = {'it': ['Cubierta', 'Portada', 'Couverture', 'Cover</a>'], 'fr': ['Cub
            'de': ['Cubierta', 'Portada', 'Copertina', 'Frontespizio', 'Couverture', 'Cover</a>', 'Indice']}
 for w in FOREIGN.get(lang, []):
     if w in navt: W('NAVLANG', f'nav.xhtml has {w!r} in a {lang} book')
+# PAGELANG (12-19: pgfn_it.py wrote lang="it-IT" + "Note" on German endnotes pages)
+for n, t in xh.items():
+    m = re.search(r'<html[^>]*\blang="([a-zA-Z]{2})', t)
+    if lang and m and m.group(1).lower() != lang and not re.search(r'bb-(essay|author|about)', n):
+        F('PAGELANG', f'{n} has lang="{m.group(1)}" in a {lang} book')
 # DISCO
 for n, t in txt.items():
     if n.endswith('discovery.css'):
