@@ -1,0 +1,85 @@
+name: Guizot · source headings and page breaks
+on:
+  push:
+    branches: ['guizot-sources-1863-1864-20261221']
+    paths: ['.github/workflows/guizot-collation.yml']
+# Compare only the verified public source files. No checkout.
+permissions: {}
+jobs:
+  collate:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+    steps:
+      - name: Read back the existing public source archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50903308152'
+          pattern: Guizot-Histoire-parlementaire-I-V-sources
+          merge-multiple: true
+          digest-mismatch: error
+          skip-decompress: true
+          path: downloaded
+      - name: Check public transcripts and reconcile source structure
+        run: |
+          python3 -u - <<'PY'
+          import zipfile,hashlib,io,csv,json,pathlib
+          files=[f for f in pathlib.Path('downloaded').rglob('*') if f.is_file()]
+          assert len(files)==1,files
+          b=files[0].read_bytes()
+          h=lambda z:hashlib.sha256(z).hexdigest()
+          assert len(b)==4757246 and h(b)=='13fdc3b09055de4592ce2bee36f6967286dd68d7f34f37f77ef883e824ebc418'
+          z=zipfile.ZipFile(io.BytesIO(b))
+          assert z.testzip() is None
+          assert len(z.namelist())==len(set(z.namelist()))
+          assert h(z.read('SHA256SUMS'))=='1dac09bf88255be9df9b60b342ba515247254734f84dc96d76d137181cfbbb67'
+          mm=z.read('SHA256SUMS').decode().splitlines()
+          assert len(mm)==26
+          members={'SHA256SUMS'}
+          for line in mm:
+              chk,f=line.split('  ',1)
+              assert h(z.read(f))==chk
+              assert f.endswith(('.json','.jsonl','.txt','.tsv')) and '..' not in f and not f.startswith('/')
+              members.add(f)
+          assert {f for f in z.namelist() if not f.endswith('/')}==members
+          counts=[]
+          for v in range(1,6):
+              sec=json.loads(z.read(f'T{v}/sections.json'))
+              counts.append(len(sec))
+              if v<4:
+                  text=z.read(f'T{v}/transcription.txt').decode().splitlines()
+                  assert all(text[item['line']-1]==item['source_label'] for item in sec)
+              else:
+                  vv=[json.loads(t) for t in z.read(f'T{v}/witnesses.jsonl').decode().splitlines()]
+                  pages=[json.loads(t) for t in z.read(f'T{v}/pages.jsonl').decode().splitlines()]
+                  assert all(item['page']==n and len({c['copy'] for c in item['readings']})>=2 for n,item in enumerate(vv,1))
+                  assert len(vv)==len(pages)==(596 if v==4 else 631)
+                  assert all(t['printed_page']==t['detected'] and pages[t['printed_page']-1]['section']==t['number'] for t in sec)
+                  print('SCORE',v,len(vv),'pages checked against at least two digitizations')
+          assert counts==[44,34,48,37,36]
+          print('RESULT',len(mm),'files matched their checksums and',sum(counts),'entries matched their positions')
+          print('DONE',len(b),'bytes, verified archive SHA-256',h(b))
+          import re
+          def trace(key,data):print('READ',key,json.dumps(data,ensure_ascii=False,separators=(',',':')))
+          for v in range(1,6):
+              sec=json.loads(z.read(f'T{v}/sections.json'))
+              trace(f's{v}',sec)
+              if v<4:
+                  ll=z.read(f'T{v}/transcription.txt').decode().splitlines()
+                  trace(f'start{v}',ll[:110])
+                  trace(f'end{v}',ll[-520:])
+                  trace(f'h{v}',[ll[t['line']-1:t['line']+18] for t in sec])
+                  trace(f'n{v}',[[n+1,x] for n,x in enumerate(ll) if re.match(r'^\s*(?:\[Note|Note +[\dA-Z]|(?:\(p\. [a-z0-9]+\) *)?(?:TABLE|INTRODUCTION|PRÉFACE|AVANT-PROPOS|FIN DU|NOTES|APPENDICE))',x,re.I)])
+              else:
+                  pgs=[json.loads(t) for t in z.read(f'T{v}/pages.jsonl').decode().splitlines()]
+                  for p in pgs:
+                      w=p['text']
+                      trace(str(v)+'p'+str(p['page']),w)
+                  trace(f'first{v}',json.loads(z.read(f'T{v}/witnesses.jsonl').splitlines()[1])['readings'][0])
+                  trace(f'summary{v}',json.loads(z.read('catalogue.json'))[v-1])
+                  trace(f'changes{v}',json.loads(z.read(f'T{v}/changes.json'))[:3])
+          print('DONE Collected public headings, note markers, page joins and readings for comparison.')
+          PY
