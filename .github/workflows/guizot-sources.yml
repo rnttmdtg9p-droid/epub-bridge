@@ -1,4 +1,4 @@
-name: Guizot · public edition inventory
+name: Guizot · compare independent copies
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
@@ -13,42 +13,72 @@ jobs:
       - name: Check publicly available text and scan editions
         run: |
           python3 -u - <<'PY'
-          import concurrent.futures, json, re, urllib.request as url, urllib.parse as param, html
-          from urllib.error import HTTPError
-          def read(uri,size=3600000):
-              request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book metadata, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
-              with url.urlopen(request,timeout=42) as response:
-                  data=response.read(size)
-                  if data.startswith(b'%PDF'):return 'PDF'
-                  return data.decode('utf-8','replace')
-          def check(tag,uri):
+          import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
+          from pathlib import Path
+          from collections import Counter
+          import unicodedata as ud, os, sys
+          def get(uri,timeout=32,tries=2):
+              for t in range(tries):
+                  try:
+                      request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book research, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
+                      with url.urlopen(request,timeout=timeout) as response:
+                          b=response.read()
+                          if len(b)<10:raise ValueError('No useful body')
+                          return b
+                  except Exception as e:
+                      if t+1>=tries or getattr(e,'code',0) in (401,403,404):raise
+                      time.sleep(1+t*2)
+          def ia(id_):
+              return json.loads(get('https://archive.org/metadata/'+id_))
+          def dl(id_,file_,timeout=55,tries=2):
+              name=file_['name']
+              data=get(f'https://archive.org/download/{id_}/'+param.quote(name),timeout,tries)
+              if file_.get('size'):assert len(data)==int(file_['size'])
+              if file_.get('sha1'):assert hashlib.sha1(data).hexdigest()==file_['sha1']
+              return data
+          def compact(s):
+              return ' '.join(s.split())
+          def plain(s):
+              return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def log(*args):print(*args,flush=True)
+          def roman(x):
+              r=''
+              for n,c in [(100,'C'),(90,'XC'),(50,'L'),(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:
+                  r+=c*(x//n)
+                  x%=n
+              return r
+          ids=["histoireparlemen05guizuoft","histoireparleme00fragoog","histoireparleme00guizgoog","histoireparleme01guizgoog","histoireparleme05fragoog","histoireparleme06guizgoog","histoireparleme01fragoog","histoireparleme03guizgoog","histoireparleme00mgoog","histoireparleme02fragoog","histoireparleme02guizgoog","india.history.resource.72153","histoireparleme03fragoog","histoireparleme04fragoog","histoireparleme05guizgoog","histoireparleme04guizgoog","histoireparlemen03guizuoft","india.history.resource.72154"]
+          def sample(k):
               try:
-                  body=read(uri)
-                  if tag.startswith('ia_'):
-                      d=json.loads(body)
-                      m=d['metadata']
-                      return [tag,m.get('title'),m.get('volume'),m.get('rights'),m.get('licenseurl'),[(q['name'],q.get('size')) for q in d['files'] if q['name'].endswith(('.pdf','_djvu.txt','_djvu.xml','_text.pdf','_hocr.html'))]]
-                  if tag=='ia-search':
-                      return [tag,[(x.get('identifier'),x.get('volume'),x.get('date')) for x in json.loads(body)['response']['docs']]]
-                  if tag.startswith('pg'):
-                      return [tag,len(body),re.findall('<title>(.*?)</title>',body,re.I|re.S)[:1]]
-                  if tag=='bnf':
-                      return [tag,re.findall(r'ark:/12148/[\w.]+',body)[:20], html.unescape(re.sub(r'\s+',' ',re.sub('<[^>]*>', ' ',body)))[:320]]
-                  if tag.startswith('Djvu'):
-                      return [tag,len(body), ' '.join(body.split())[:205]]
-                  cleaned=html.unescape(re.sub(r'\s+',' ',re.sub(r'<[^>]+>',' ',re.sub(r'<(?:style|script)\b.*?</(?:style|script)>',' ',body, flags=re.I|re.S))))
-                  return [tag,len(body),len(cleaned),len(re.findall(r'<p\b',body)),cleaned[:145],cleaned[-140:]]
-              except Exception as e:
-                  return [tag,type(e).__name__,str(e)[:125]]
-          todo = {f'pg{n}':f'https://www.gutenberg.org/cache/epub/{n}/pg{n}-images.html' for n in (27905,28937,43308)}
-          for v,k in [(4,'histoireparlemen03guizuoft'),(5,'histoireparlemen05guizuoft')]:
-              todo['ia_'+str(v)]='https://archive.org/metadata/'+k
-              todo['Djvu'+str(v)]=f'https://archive.org/download/{k}/{k}_djvu.txt'
-          todo['ia-search']='https://archive.org/advancedsearch.php?'+param.urlencode({'q':'title:"Histoire parlementaire de France" AND creator:Guizot*','fl[]':['identifier','volume','date'],'rows':100,'output':'json'},doseq=True)
-          todo['bnf']='https://gallica.bnf.fr/SRU?version=1.2&operation=searchRetrieve&maximumRecords=16&query='+param.quote('(dc.title all "histoire parlementaire de france") and (dc.creator all "Guizot")')
-          for v,id_,pg in [(4,'7jVeAAAAIAAJ',292),(5,'uSEbAAAAYAAJ',33)]:
-              todo['books'+str(v)]=f'https://books.google.com/books?id={id_}&pg=PA{pg}&output=html_text'
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              for r in pool.map(lambda i:check(*i),todo.items()):
-                  print('CAT',json.dumps(r,ensure_ascii=False))
+                  d=ia(k); m=d['metadata']; ff=[f for f in d['files'] if not f.get('private')]
+                  info=[m.get(q,'') for q in ('volume','identifier-access','imagecount','google-id','oclc-id') if m.get(q)]
+                  title=m.get('title','')
+                  if 'parlemen' not in str(title).lower():return [k,str(title)[:50]]
+                  if m.get('access-restricted-item')=='true':return [k,'not public']
+                  files=[(q['name'],int(q['size'])//1000) for q in ff if q['name'].endswith(('.pdf','_djvu.txt','_djvu.xml'))]
+                  note=[k,info,files]
+                  txt=next((q for q in ff if q['name'].endswith('_djvu.txt')),None)
+                  if txt and int(txt['size'])<4200000:
+                      try:
+                          b=dl(k,txt,45,2)
+                          x=compact(b.decode('utf-8','replace'))
+                          years=Counter(re.findall(r'\b18[234]\d\b',x)).most_common(4)
+                          sig=plain(x)
+                          note+=[years,[z for z in ('tomequatrieme','tomecinquieme','cxxvi','clxiii','detouslesrapportsspeciaux','acotedecesquelqueslignes','findutomequatrieme','finducinquieme') if z in sig],x[18500:18580]]
+                      except Exception as ex:note.append(str(ex)[:90])
+                  return note
+              except Exception as ex:return [k,str(ex)[:120]]
+          def pg(n):
+              uri=f'https://www.gutenberg.org/cache/epub/{n}/pg{n}-images.html'
+              b=get(uri)
+              doc=b.decode('utf-8')
+              def strip(s):return compact(html.unescape(re.sub(r'<[^>]+>',' ',s)))
+              heads=[(h,strip(t)) for h,t in re.findall(r'<(h[12345])\b[^>]*>(.*?)</\1>',doc,flags=re.I|re.S)]
+              h2=[t for h,t in heads if re.fullmatch('[CLXVI]+[ .]*',t)]
+              log("SRC",n,len(b),len(h2),h2[:6],h2[-6:],heads[:9],heads[-4:])
+          with futures.ThreadPoolExecutor(max_workers=4) as p:
+              jobs=[p.submit(sample,j) for j in ids]
+              for n in (27905,28937,43308):pg(n)
+              for f in futures.as_completed(jobs):log("CAT",json.dumps(f.result(),ensure_ascii=False))
           PY
