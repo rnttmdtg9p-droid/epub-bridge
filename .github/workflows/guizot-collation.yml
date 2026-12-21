@@ -118,6 +118,8 @@ jobs:
               trace('misc'+str(v),[capture(e)[:100] for e in root.xpath('//body//div[not(./p) and not(./div)]') if len(e.text_content().strip())>4][:15])
               trace('heads'+str(v),[[e.tag,line(e.text_content())[:110]] for e in root.xpath('//h2|//h3|//h4|//h5|//h6') if len(e.text_content().strip())>15][:22])
               trace('tab'+str(v),[[len(t.xpath('.//tr')),line(t.text_content())[:80]] for t in root.xpath('//table')])
+              trace("extra"+str(v),[[j.tag,line(j.text_content())[:125]] for j in root.xpath('//body//*[self::blockquote or self::div or self::ul or self::dl or self::table]') if len(line(j.text or ''))>2 and "footnote" not in j.get("class","")][:40])
+              trace("notes"+str(v),[(len(e.text_content()),line(e.text_content())[:80]) for e in root.xpath('//*[@class="footnote"]')])
               return data
           std=json.loads(z.read('catalogue.json'))
           for v in (1,2,3):
@@ -131,13 +133,13 @@ jobs:
               for j,(item,m) in enumerate(zip(bounds,titles)):
                   i=item['line']-1
                   k=i+1 if 'Chambre des ' in inline[i+1][:14] else i+2
-                  assert 'Chambre des ' in inline[k]
+                  assert re.search(r'Chambres? des ',inline[k]),(v,m[1],inline[k][:95])
                   title=clean(m[2])
                   if ' (Chambre' in title:title=title.rsplit(' (Chambre',1)[0].strip()
                   if m[1]=='XCIV':title='Débats de la coalition.'
                   original=clean(inline[i+1]) if k>i+1 else ''
                   sn=clean(inline[k])
-                  corrected=sn
+                  corrected=sn.replace("Chambres des députés","Chambre des députés")
                   if m[1] in ['LXVII','LXVIII']:
                       corrected=sn.replace('1895','1835')
                   links.append(dict(number=m[1],label=original or title,session=corrected,source_session=sn,table_entry=m[2],line=i+1,first_paragraph=k+2,last_paragraph=bounds[j+1]['line']-1 if j+1<len(bounds) else last))
