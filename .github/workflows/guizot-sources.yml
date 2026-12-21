@@ -1,4 +1,4 @@
-name: Guizot · verify anomalous print pagination
+name: Guizot · review printed statistical tables
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
@@ -22,8 +22,43 @@ jobs:
           path: incoming
       - name: Match physical folios, compare texts and check speech labels
         run: |
-          python3 -m pip -q install --only-binary=:all: rapidfuzz
+          python3 -m pip -q install --only-binary=:all: rapidfuzz pymupdf
           python3 -u - <<'PY'
+          import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
+          from pathlib import Path
+          from collections import Counter
+          import unicodedata as ud, os, sys
+          def get(uri,timeout=32,tries=2):
+              for t in range(tries):
+                  try:
+                      request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book research, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
+                      with url.urlopen(request,timeout=timeout) as response:
+                          b=response.read()
+                          if len(b)<10:raise ValueError('No useful body')
+                          return b
+                  except Exception as e:
+                      if t+1>=tries or getattr(e,'code',0) in (401,403,404):raise
+                      time.sleep(1+t*2)
+          def ia(id_):
+              return json.loads(get('https://archive.org/metadata/'+id_))
+          def dl(id_,file_,timeout=55,tries=2):
+              name=file_['name']
+              data=get(f'https://archive.org/download/{id_}/'+param.quote(name),timeout,tries)
+              if file_.get('size'):assert len(data)==int(file_['size'])
+              if file_.get('sha1'):assert hashlib.sha1(data).hexdigest()==file_['sha1']
+              return data
+          def compact(s):
+              return ' '.join(s.split())
+          def plain(s):
+              return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def log(*args):print(*args,flush=True)
+          def roman(x):
+              r=''
+              for n,c in [(100,'C'),(90,'XC'),(50,'L'),(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:
+                  r+=c*(x//n)
+                  x%=n
+              return r
           import json,statistics,hashlib,unicodedata as ud,re,itertools,math
           from pathlib import Path
           from collections import Counter,defaultdict
@@ -199,29 +234,35 @@ jobs:
           196|605|D|5 février 1848|Discussion de l’Adresse à la Chambre des députés. — Affaires d’Algérie et d’Abd-el-Kader prisonnier. — Affaires de Portugal
           197|616|D|12 février 1848|Discussion de l’Adresse à la Chambre des députés
           198|624|D|23 février 1848|Chambre des députés"""
-          
-          for v in [4,5]:
+          for v in (4,5):
               sets=[readSource(k)[0] for k in catalogue[str(v)]]
-              al=align(v,sets)
-              ref=reference(v,sets)
-              tests=([*range(113,133),144,146,147,148,291,292,293,294] if v==4 else [61,62,63,64,87,88,89,90,91,92,*range(218,226),*range(257,262),274,275,284,285,286,287,288,289,290,422,423,424,425,511,551,560,618,619,620,621])
-              for p in tests:
-                  x=ref[p]
-                  neighbors=sorted([(round(fuzz.ratio(x,ref[j])),j) for j in range(p-5,p+6) if j!=p],reverse=True)
-                  seg=[]
-                  for k,S in enumerate(sets):
-                      n=al[k].get(p,(p+offsets(v,k),))[0];w=S[n]
-                      seg.append((n,al[k].get(p,(0,0))[1],w['conf'],compact(w['tess'])[:54],compact(w['tess'])[-29:]))
-                  log('BOOK',v,p,neighbors[0],json.dumps(seg,ensure_ascii=False))
               for k,S in enumerate(sets):
-                  seen={n for n,v0 in al[k].values()}
-                  unused=[(n,len(w['flat']),compact(w['tess'])[:99]) for n,w in S.items() if n not in seen and n<max(seen) and len(w['flat'])>180]
-                  log("UNUSED",v,k,json.dumps(unused,ensure_ascii=False))
-                  for n in ([p+11 for p in range(116,127)] if v==4 else range(256+[10,11,17][k],263+[10,11,17][k])):
-                      w=S[n];log('AREA',v,k,n,len(w['tess']),compact(w['tess'])[:125],compact(w['tess'])[-63:])
-              for j in range(1,6):
-                  pairs=sorted([(round(fuzz.ratio(ref[p],ref[p+j]),2),p,p+j) for p in ref if p+j in ref],reverse=True)
-                  log('DUP',v,j,[p for p in pairs if p[0]>60][:20])
-              for p in main_leaves(v):
-                  if len(ref[p])<265:log('SHORT',v,p,len(ref[p]),compact(sets[0][toronto(v,p)]['tess'])[:60])
+                  if v==4:
+                      for n in range(107,114):
+                          log('INTRO',v,k,n,compact(S[n+offsets(v,min(k,1))]['tess'])[:210])
+                      for n in (45,115,116,117,119,120,129,130,365,366):
+                          idx=n+[10,11,11 if n<146 else 19][k]
+                          log('LAYER',v,n,k,compact(S[idx]['tess'])[:270])
+                  else:
+                      for n in (253,254,259,274,275,604):
+                          idx=n+[10,11 if n<286 else 9,17 if n<=378 else 27][k]
+                          log('LAYER',v,n,k,compact(S[idx]['tess'])[:300])
+              picks=([45,109,116,117,119,120,129,365,366] if v==4 else [253,254,259,604])
+              k=catalogue[str(v)][0]
+              def show_pdf(k,v,picks):
+                  import pymupdf
+                  import base64
+                  md=ia(k);file=next(z for z in md['files'] if z['name']==k+'.pdf')
+                  data=dl(k,file,timeout=75)
+                  with pymupdf.open(stream=data,filetype='pdf') as d:
+                      for n in picks:
+                          page=d[toronto(v,n)-1]
+                          w=1430 if n in (116,259) else 1050
+                          scale=w/page.rect.width
+                          m=pymupdf.Matrix(scale,scale)
+                          if n==259:m.prerotate(180)
+                          pix=page.get_pixmap(matrix=m,colorspace=pymupdf.csGRAY)
+                          b=base64.b64encode(pix.tobytes('jpeg',jpg_quality=77)).decode()
+                          for i in range(0,len(b),5000):log('FOLIO',v,n,i,b[i:i+5000])
+              show_pdf(k,v,picks)
           PY
