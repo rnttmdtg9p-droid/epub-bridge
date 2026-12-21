@@ -1,28 +1,18 @@
-name: Guizot · compare session dates and rotated type
+name: Guizot · cross-check tabular figures
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
     paths: ['.github/workflows/guizot-sources.yml']
-permissions:
-  actions: read
+permissions: {}
 jobs:
   public-text:
     if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
-      - name: Verify text witnesses from the six public digitizations
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: '50900885470'
-          pattern: texte-*
-          merge-multiple: true
-          digest-mismatch: error
-          path: incoming
-      - name: Match physical folios, compare texts and check speech labels
+      - name: Check difficult figures and personal names in a third impression
         run: |
-          python3 -m pip -q install --only-binary=:all: rapidfuzz pymupdf
+          python3 -m pip -q install --only-binary=:all: pymupdf
           python3 -u - <<'PY'
           import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
           from pathlib import Path
@@ -59,111 +49,6 @@ jobs:
                   r+=c*(x//n)
                   x%=n
               return r
-          import json,statistics,hashlib,unicodedata as ud,re,itertools,math
-          from pathlib import Path
-          from collections import Counter,defaultdict
-          from rapidfuzz import fuzz
-          from rapidfuzz.distance import Levenshtein
-          def roman(n):
-              r=''
-              for value,c in [(100,'C'),(90,'XC'),(50,'L'),(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:
-                  r+=c*(n//value);n%=value
-              return r
-          def plain(s):return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
-          def compact(s):return ' '.join(s.split())
-          def log(*a):print(*a,flush=True)
-          def toronto(v,p):
-              if v==4 and 292<=p<=293:return None
-              return p+10-(2 if v==4 and 294<=p<=321 else 0)
-          def main_leaves(v):
-              return range(1,597 if v==4 else 632)
-          def offsets(v,k):
-              return [10,11,19 if v==4 else 17][k]
-          def readSource(k):
-              d=json.loads(Path('incoming',k+'.json').read_text())
-              assert d['id']==k
-              layers={int(i):v for i,v in d['layers'].items()}
-              ocr={int(i):v for i,v in d.get('ocr',{}).items()}
-              pages={j:{'archive':layers.get(j,''),'tess':ocr.get(j,[''])[0],'conf':ocr.get(j,['',0])[1]} for j in sorted(set(layers)|set(ocr))}
-              for p,W in pages.items():
-                  key='tess' if W['conf']>=50 and len(W['tess'])>=len(W['archive'])*.55 else 'archive'
-                  W['flat']=plain(W[key])
-              return pages,d['source']
-          def match_pages(reference,pages,k,v):
-              # Match by content in strictly increasing scan order. Unmatched leaves
-              # remain absent. A second exposure of one leaf cannot fill a missing one.
-              candidates=[]
-              for p,t in reference.items():
-                  if v==5 and p==259:
-                      candidates.append((p,[0,270,276][k],0.))
-                      continue
-                  if len(t)<50:continue
-                  for n in range(p+8,p+36):
-                      if n not in pages:continue
-                      ratio=fuzz.ratio(t,pages[n]['flat'],score_cutoff=61.)
-                      if ratio>=61:candidates.append((p,n,round(ratio,2)))
-              values=[];previous=[]
-              for i,(p,n,ratio) in enumerate(candidates):
-                  score,j=max([(values[t],t) for t in range(i) if candidates[t][0]<p and candidates[t][1]<n],default=(0,-1))
-                  values.append(score+1000+ratio)
-                  previous.append(j)
-              at=max(range(len(values)),key=values.__getitem__)
-              out={}
-              while at>=0:
-                  p,n,r=candidates[at]
-                  out[p]=(n,r)
-                  at=previous[at]
-              return dict(sorted(out.items()))
-          def group_offsets(alignment):
-              runs=[]
-              for p,(n,score) in sorted(alignment.items()):
-                  if not runs or runs[-1][2]!=n-p:runs.append([p,p,n-p])
-                  else:runs[-1][1]=p
-              return runs
-          def reference(v,sets):
-              raw=sets[0]
-              ref={}
-              for p in main_leaves(v):
-                  n=toronto(v,p)
-                  if n is None:ref[p]=sets[1][p+11]['flat']
-                  else:ref[p]=raw[n]['flat']
-              return ref
-          def align(v,sets):
-              ref=reference(v,sets)
-              alignments=[{p:(toronto(v,p),100) for p in main_leaves(v) if toronto(v,p)}]
-              for k in (1,2):
-                  found=match_pages(ref,sets[k],k,v)
-                  log("RESULT","alignment",v,k,len(found),'offsets',group_offsets(found)[:44],'unmatched',sorted(set(ref)-found.keys())[:40])
-                  alignments.append(found)
-              return alignments
-          def titles(v,sets,alignments):
-              data=[]
-              for l in indextext.splitlines():
-                  if not l.strip():continue
-                  num,leaf,c,dat,name=l.split('|')
-                  num=int(num);leaf=int(leaf)
-                  if (num<163)!=(v==4):continue
-                  numR=roman(num);r=numR.lower();name0=plain(name);date0=plain(dat)
-                  def score(p):
-                      scores=[]
-                      for S,ai in zip(sets,alignments):
-                          if p not in ai:continue
-                          w=S[ai[p][0]]
-                          for loc in ('tess','archive'):
-                              s=plain(w[loc][:610])
-                              if not s:continue
-                              # The short title, sitting date and Roman number are independent signals.
-                              numeral=max([0]+[fuzz.ratio(r,plain(x.strip(' .-'))) for x in w[loc].splitlines()[:10] if len(x.strip())<=len(r)+5])
-                              if re.search(r+'(?![ivxl])',s[:66]):numeral=100
-                              a=fuzz.partial_ratio(name0,s[:len(name0)+140])
-                              b=fuzz.partial_ratio(date0,s[:len(name0)+205])
-                              scores.append((.44*numeral+.35*a+.21*b,round(numeral),round(a),round(b)))
-                      return max(scores,default=(0,0,0,0))
-                  opts=[(score(p),p) for p in range(leaf-5,leaf+6) if p in main_leaves(v)]
-                  (best,r1,r2,r3),at=max(opts,key=lambda pair:pair[0][0]-(0 if pair[1]==leaf else 6))
-                  if at!=leaf or best<77:log("CHECK",v,num,leaf,at,round(best),r1,r2,r3)
-                  data.append(dict(number=numR,entry=num,printed_page=leaf,title=name,date=dat,chamber='Chambre des pairs' if c=='P' else 'Chambre des députés',detected=at,similarity=round(best,1)))
-              return data
           catalogue={"4":["histoireparlemen03guizuoft","histoireparleme04fragoog","histoireparleme04guizgoog"],"5":["histoireparlemen05guizuoft","histoireparleme01fragoog","histoireparleme00guizgoog"]}
           indextext="""126|1|P|21 janvier 1843|Discussion de l’Adresse à la Chambre des pairs. Affaires étrangères
           127|16|P|23 janvier 1843|Discussion de l’Adresse à la Chambre des pairs. Droit de visite
@@ -248,21 +133,8 @@ jobs:
                       pix=page.get_pixmap(matrix=pymupdf.Matrix(zoom,zoom).prerotate(angle),colorspace=pymupdf.csGRAY)
                       b=base64.b64encode(pix.tobytes('jpeg',jpg_quality=81)).decode()
                       for i in range(0,len(b),5000):log('FOLIO',v,name,i,b[i:i+5000])
-          refs=[(catalogue['5'][1],5,[(259,270,90,1580),(272,283,0,940)]),(catalogue['4'][1],4,[(p,p+11,0,1250 if p!=116 else 1420) for p in (45,116,117,119,129,292,293,294)])]
+          refs=[(catalogue["5"][2],5,[(259,276,90,1520),(95,112,0,880),(272,289,0,900)]),(catalogue["4"][2],4,[(116,127,0,1550),(119,130,0,1290),(117,128,0,1150),(45,56,0,1190)])]
           with futures.ThreadPoolExecutor(max_workers=2) as pool:
               jobs=[pool.submit(render,*ref) for ref in refs]
-              for v in (4,5):
-                  sets=[readSource(k)[0] for k in catalogue[str(v)]]
-                  alignments=align(v,sets)
-                  entries=titles(v,sets,alignments)
-                  for e in entries:
-                      p=e['printed_page']
-                      for k,mm in enumerate(alignments):
-                          if p not in mm:continue
-                          raw=compact(sets[k][mm[p][0]]['tess'])
-                          g=re.search(r'S[ée]anc.{1,74}',raw,re.I)
-                          if g:
-                              log('DA',v,e['entry'],k,g.group()[:50])
-                          else:log('DA',v,e['entry'],k,raw[:250])
               for job in jobs:job.result()
           PY
