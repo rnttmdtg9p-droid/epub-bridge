@@ -23,6 +23,16 @@ jobs:
           digest-mismatch: error
           skip-decompress: true
           path: downloaded
+      - name: Check the matching public HTML witnesses
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50907821911'
+          pattern: Guizot-I-V-collation
+          merge-multiple: true
+          digest-mismatch: error
+          skip-decompress: true
+          path: public-html
       - name: Check public transcripts and reconcile source structure
         run: |
           python3 -m pip -q install --only-binary=:all: lxml rapidfuzz
@@ -63,23 +73,8 @@ jobs:
           assert counts==[44,34,48,37,36]
           print('RESULT',len(mm),'files matched their checksums and',sum(counts),'entries matched their positions')
           print('DONE',len(b),'bytes, verified archive SHA-256',h(b))
-          import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
           from pathlib import Path
-          from collections import Counter
-          import unicodedata as ud, os, sys
-          def get(uri,timeout=32,tries=2):
-              for t in range(tries):
-                  try:
-                      request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book research, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
-                      with url.urlopen(request,timeout=timeout) as response:
-                          b=response.read()
-                          if len(b)<10:raise ValueError('No useful body')
-                          return b
-                  except Exception as e:
-                      if t+1>=tries or getattr(e,'code',0) in (401,403,404):raise
-                      time.sleep(1+t*2)
-          
-          import unicodedata as ud
+          import re, unicodedata as ud
           from lxml import html as ht
           from rapidfuzz import fuzz
           out=Path('collation')
@@ -92,76 +87,109 @@ jobs:
           def clean(x):return line(re.sub(r'\(p\. [0-9]+\) *','',x))
           def trace(k,v):print("ITEM",k,json.dumps(v,ensure_ascii=False,separators=(',',':')))
           def letters(x):return re.sub('[^a-z0-9]','',ud.normalize('NFD',x.lower().replace('œ','oe')))
-          def pg(v):
-              info=std[v-1]
-              url0=info['source']
-              assert url0.startswith('https://www.gutenberg.org/cache/epub/')
-              data=get(url0,tries=3)
-              print('COMPARE',v,h(data),info['sha256']==h(data))
-              root=ht.fromstring(data.decode('utf-8-sig'))
-              for e in root.xpath('//style|//script|//*[@id="pg-header" or @id="pg-footer"]'):e.drop_tree()
-              rows=[]
-              for e in root.xpath('//body//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::pre or self::p or self::tr or self::li]'):
-                  if any(a.tag in ('pre','p','tr','li') for a in e.iterancestors()):continue
-                  for br in e.xpath(".//br"):br.tail=' '+(br.tail or '')
-                  s=line(e.text_content()) if e.tag!='tr' else ' | '.join(line(i.text_content()) for i in e.xpath('./th|./td'))
-                  if not s:continue
-                  rows.append(s)
-              assert rows==z.read(f'T{v}/transcription.txt').decode().splitlines()
-              root=ht.fromstring(data.decode('utf-8-sig'))
-              for e in root.xpath('//style|//script|//*[@id="pg-header" or @id="pg-footer"]'):e.drop_tree()
-              def capture(e):return ht.tostring(e,encoding='unicode',with_tail=False,method='html')
-              note_nodes=[e for e in root.xpath('//*[@class or @id or @href]') if any(u in ' '.join(e.attrib.values()).lower() for u in ('note','fnanchor','foot','nref','fna','fn_','fn-','noteref'))]
-              trace('classes'+str(v),Counter(u.get('class','') for u in root.xpath('//*[@class]')).most_common(50))
-              trace('anchors'+str(v),[capture(e)[:165] for e in note_nodes[:7]]+[capture(e)[:165] for e in note_nodes[-3:]])
-              trace('tails'+str(v),[capture(e)[:140] for e in root.xpath('//body/*')[-7:]])
-              trace('misc'+str(v),[capture(e)[:100] for e in root.xpath('//body//div[not(./p) and not(./div)]') if len(e.text_content().strip())>4][:15])
-              trace('heads'+str(v),[[e.tag,line(e.text_content())[:110]] for e in root.xpath('//h2|//h3|//h4|//h5|//h6') if len(e.text_content().strip())>15][:22])
-              trace('tab'+str(v),[[len(t.xpath('.//tr')),line(t.text_content())[:80]] for t in root.xpath('//table')])
-              trace("extra"+str(v),[[j.tag,line(j.text_content())[:125]] for j in root.xpath('//body//*[self::blockquote or self::div or self::ul or self::dl or self::table]') if len(line(j.text or ''))>2 and "footnote" not in j.get("class","")][:40])
-              trace("notes"+str(v),[(len(e.text_content()),line(e.text_content())[:80]) for e in root.xpath('//*[@class="footnote"]')])
-              return data
+          
+          from collections import Counter,defaultdict
+          from copy import deepcopy
+          import difflib
           std=json.loads(z.read('catalogue.json'))
-          for v in (1,2,3):
-              page=pg(v)
+          afile=next(pathlib.Path('public-html').rglob('*.zip')).read_bytes()
+          assert h(afile)=='3167257c76b92707af197650a17719933d21530f6acf325ac2b8d5a92f566c29'
+          a=zipfile.ZipFile(io.BytesIO(afile))
+          def marker(x):return '⟦'+x+'⟧'
+          def markup(e):
+              el=deepcopy(e)
+              for x in el.xpath('.//*[@class="pagenum"]'):x.drop_tree()
+              for x in el.xpath('.//a[starts-with(@href,"#footnote")]'):
+                  if x.get('href','')[9:].isdigit():
+                      x.text=marker(x.get('href')[9:])
+                      for k in list(x):x.remove(k)
+              for x in el.xpath('.//br'):x.tail=' '+(x.tail or '')
+              return line(el.text_content())
+          def recover(v):
+              ref=std[v-1]
+              s=a.read(f'T{v}/original.html')
+              assert h(s)==ref['sha256']
+              tree=ht.fromstring(s.decode('utf-8-sig'))
+              for e in tree.xpath('//style|//script|//*[@id="pg-header" or @id="pg-footer"]'):e.drop_tree()
               inline=z.read(f'T{v}/transcription.txt').decode().splitlines()
-              bounds=json.loads(z.read(f'T{v}/sections.json'))
-              last=next(j for j,t in enumerate(inline) if t.startswith('FIN DU TOME'))
-              titles=[x for s in inline[last:] if (x:=re.fullmatch(r'([XILVC]+(?: bis)?)\s*\.(?:--|—)(.*)',clean(s))) and not s.startswith(('I.--1789','II.--1814','III.--1848'))]
-              assert [l[1] for l in titles]==[i['number'] for i in bounds]
-              links=[]
-              for j,(item,m) in enumerate(zip(bounds,titles)):
-                  i=item['line']-1
-                  k=i+1 if 'Chambre des ' in inline[i+1][:14] else i+2
-                  assert re.search(r'Chambres? des ',inline[k]),(v,m[1],inline[k][:95])
-                  title=clean(m[2])
-                  if ' (Chambre' in title:title=title.rsplit(' (Chambre',1)[0].strip()
-                  if m[1]=='XCIV':title='Débats de la coalition.'
-                  original=clean(inline[i+1]) if k>i+1 else ''
-                  sn=clean(inline[k])
-                  corrected=sn.replace("Chambres des députés","Chambre des députés")
-                  if m[1] in ['LXVII','LXVIII']:
-                      corrected=sn.replace('1895','1835')
-                  links.append(dict(number=m[1],label=original or title,session=corrected,source_session=sn,table_entry=m[2],line=i+1,first_paragraph=k+2,last_paragraph=bounds[j+1]['line']-1 if j+1<len(bounds) else last))
-                  if original and fuzz.ratio(letters(original),letters(title))<85:trace('discrepancy'+m[1],[original,title])
-              assert len(links)==len(bounds)
-              save(f'T{v}/concordance.json',links)
-              (out/f'T{v}/original.html').write_bytes(page)
-              trace('short'+str(v),[(i+1,t) for i,t in enumerate(inline[:last]) if re.match(r'^([0-9]{1,2}[: ]|[IVX]+$|[0-9]{4}[.–-])',t) and len(t)<150][:25])
-              print('RESULT',v,len(links),'numbered entries matched, public source paragraph sequence identical.')
-          for v in (4,5):
-              w=[json.loads(t) for t in z.read(f'T{v}/witnesses.jsonl').splitlines()]
-              c=list(csv.DictReader(io.StringIO(z.read(f'T{v}/checks.tsv').decode()),delimiter='\t'))
-              trace('ord'+str(v),Counter(x['copy']+'/'+x['layer'] for x in c))
-              trace('ex'+str(v),[[x['copy'],x['layer'],x['confidence'],x['text'][:89]] for x in w[4]['readings']])
-              trace('bad'+str(v),[[x['page'],x['flags']] for x in c if x['flags']])
-          print('DONE Public text comparison')
+              bounds=json.loads(a.read(f'T{v}/concordance.json'))
+              notes=[]
+              for anchor in tree.xpath('//a[starts-with(@id,"footnote")]'):
+                  m=re.fullmatch(r'footnote(\d+)',anchor.get('id'))
+                  if not m:continue
+                  i=m[1]
+                  cont=next(q for q in anchor.iterancestors() if q.tag==('blockquote' if v<3 else 'p'))
+                  body=re.sub(r'^(?:Note )?\d+\s*:\s*(?:\(retour\) *)?','',line(cont.text_content()))
+                  assert body
+                  notes.append(dict(number=int(i),text=body,html=ht.tostring(cont,encoding='unicode',with_tail=False)))
+              assert [r['number'] for r in notes]==list(range(1,[0,17,6,4][v]))
+              start={1:24,2:11,3:11}[v]
+              limit=bounds[-1]['last_paragraph']
+              lead={r['line']:r for r in bounds}
+              if v==1:
+                  lead.update({24:dict(number='Introduction',label='Trois générations',session='1789-1814-1848.',line=24,first_paragraph=27,last_paragraph=32),33:dict(number='Introduction I',label='1789-1814.',line=33,first_paragraph=35,last_paragraph=79),80:dict(number='Introduction II',label='1814-1848.',line=80,first_paragraph=82,last_paragraph=154),155:dict(number='Introduction III',label='1848.',line=155,first_paragraph=157,last_paragraph=176)})
+              speech=None
+              entries=[]
+              records=[]
+              seen=[]
+              stanzas=[]
+              ix=0
+              covered=Counter()
+              for e in tree.xpath('//body//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::pre or self::p or self::tr or self::li or @class="stanza"]'):
+                  if any(u.tag in ('pre','p','tr','li') for u in e.iterancestors()):continue
+                  if e.get('class')=='stanza':
+                      assert speech is not None and not e.xpath('.//p')
+                      ll=[line(n.text_content()) for n in e.xpath('.//span') if n.get('class') in ('i4','i8')]
+                      if not ll:ll=[line(t) for t in re.split(r'<br\s*/?>',ht.tostring(e,method='html',encoding='unicode',with_tail=False)) if line(re.sub('<[^>]*>','',t))]
+                      piece=dict(kind='stanza',after=ix,lines=ll,html=ht.tostring(e,method='html',encoding='unicode',with_tail=False))
+                      stanzas.append(piece)
+                      speech['blocks'].append(piece)
+                      continue
+                  for br in e.xpath('.//br'):br.tail=' '+(br.tail or '')
+                  txt=line(e.text_content())
+                  if not txt:continue
+                  ix+=1
+                  assert txt==inline[ix-1],(ix,txt[:50])
+                  if ix<start or ix>limit:continue
+                  if ix in lead:
+                      speech=dict(**lead[ix],blocks=[])
+                      entries.append(speech)
+                  assert speech
+                  if ix<speech['first_paragraph']:
+                      covered['heading']+=1
+                      continue
+                  if v==1 and ix in (175,176):
+                      trace('boundary'+str(ix),txt[:100])
+                      if txt.upper() in ('HISTOIRE PARLEMENTAIRE DE FRANCE','DISCOURS DE M. GUIZOT','DISCOURS','HISTOIRE PARLEMENTAIRE DE FRANCE DISCOURS DE M. GUIZOT'):
+                          covered['repeat_title']+=1
+                          continue
+                  assert ix<=speech['last_paragraph']
+                  val=markup(e)
+                  refs=[int(k) for k in re.findall(r'⟦(\d+)⟧',val)]
+                  seen.extend(refs)
+                  item=dict(line=ix,kind=e.tag,text=val)
+                  if refs:item['notes']=refs
+                  if e.get('class'):item['class']=e.get('class')
+                  if e.xpath('.//i|.//em|.//sup|.//br|.//span[@class="sc" or @class="smcap"]'):
+                      item['source_fragment']=ht.tostring(e,encoding='unicode',with_tail=False)
+                  if not val:covered['pagination']+=1;continue
+                  if re.fullmatch(r'[— \-]*(?:Chambres? des [\w ]+[.— \-]+)?(?:Séances? d[eu]s? |Même séance).*',val,re.I) and len(val)<106:
+                      item['kind']='sitting'
+                  covered['body']+=1
+                  records.append(item)
+                  speech['blocks'].append(item)
+              assert ix==len(inline) and sum(covered.values())==limit-start+1
+              assert seen==[n['number'] for n in notes],(v,seen)
+              assert len(stanzas)==(7 if v==2 else 0)
+              assert all(r['blocks'] for r in entries)
+              assert len(entries)==len(bounds)+(4 if v==1 else 0)
+              trace('linebreaks'+str(v),[[p.get('line'),p['text'][:61]] for p in records if p['kind']=='sitting'][:32])
+              if stanzas:trace('verses',[(i['after'],i['lines'][:2],i['html'][:90]) for i in stanzas])
+              trace('firstlines'+str(v),[(e['number'],e['blocks'][0].get('text','')[:13]) for e in entries][:7])
+              save(f'T{v}/sections.json',entries)
+              save(f'T{v}/notes.json',notes)
+              save(f'T{v}/source.json',dict(source=ref,inventory=covered,first_line=start,last_line=limit,other_lines=[[i+1,t] for i,t in enumerate(inline) if i+1<start or i+1>limit]))
+              print('RESULT',v,len(bounds),'numbered speeches',len(records),'body rows',len(notes),'notes matched one to one',len(stanzas),'verse groups',dict(covered))
+              return entries
+          early={i:recover(i) for i in (1,2,3)}
           PY
-      - name: Save source collation and review records
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Guizot-I-V-collation
-          path: collation
-          if-no-files-found: error
-          retention-days: 90
-          compression-level: 9
