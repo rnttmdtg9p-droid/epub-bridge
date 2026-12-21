@@ -202,12 +202,19 @@ jobs:
               trace('linebreaks'+str(v),[[p.get('line'),p['text'][:61]] for p in records if p['kind']=='sitting'][:32])
               if stanzas:save(f'T{v}/groups.json',stanzas)
               trace('firstlines'+str(v),[(e['number'],e['blocks'][0].get('text','')[:13]) for e in entries][:7])
+              if v==2:
+                  for rec in entries:
+                      if rec['number']=='LII':
+                          rec['date_variants']={'body':'20 mai 1833','table':'20 avril 1833','preferred':'body'}
+                      if rec['number']=='LXVIII':
+                          rec['date_variants']={'body':'9 avril 1895','table':'8 avril 1835','year':'1835','day':'à contrôler'}
               save(f'T{v}/sections.json',entries)
               save(f'T{v}/notes.json',notes)
               save(f'T{v}/source.json',dict(source=ref,inventory=covered,first_line=start,last_line=limit,other_lines=[[i+1,t] for i,t in enumerate(inline) if i+1<start or i+1>limit]))
               print('RESULT',v,len(bounds),'numbered speeches',len(records),'body rows',len(notes),'notes matched one to one',len(stanzas),'contents groups',dict(covered))
               return entries
           early={i:recover(i) for i in (1,2,3)}
+          
           hashes={"histoireparlemen03guizuoft":"b46f4d6d00587e81b01a6cd265979bd8b47ed4866ba6f9551beb5b02d6cbd004","histoireparleme04guizgoog":"aa5e3e993c04945b8ea11b3648c4848158dc9348acac70cf48f53e77cef605fd","histoireparlemen05guizuoft":"e5965f8287baf9a14375de29d046d6d6a445746738460723e8cbdac5081c721a","histoireparleme01fragoog":"215c2690bb580421a83eb05635221667f98ed71b4bf8b25613f707e2c7fc94eb","histoireparleme00guizgoog":"7e66e647bfce5f6ec3514ad9223529ebc4b0b63a68646b56b151ed35b08acbe8","histoireparleme04fragoog":"4dc472cd01f8d37c43c03e703fc525c7c08a656e5ef653f1636020b1be4a0f0a"}
           heads={"CXXVI":[1,15],"CXXVII":[16,7],"CXXVIII":[32,7],"CXXIX":[48,11],"CXXX":[64,5],"CXXXI":[89,7],"CXXXII":[107,7],"CXXXIII":[112,8],"CXXXIV":[141,7],"CXXXV":[147,7],"CXXXVI":[155,8],"CXXXVII":[164,9],"CXXXVIII":[171,7],"CXXXIX":[195,7],"CXL":[214,7],"CXLI":[218,8],"CXLII":[245,7],"CXLIII":[276,8],"CXLIV":[280,6],"CXLV":[298,7],"CXLVI":[309,7],"CXLVII":[318,6],"CXLVIII":[353,8],"CXLIX":[414,6],"CL":[421,7],"CLI":[434,7],"CLII":[441,7],"CLIII":[451,7],"CLIV":[471,6],"CLV":[493,7],"CLVI":[510,7],"CLVII":[520,7],"CLVIII":[537,8],"CLIX":[548,10],"CLX":[559,7],"CLXI":[574,8],"CLXII":[582,8],"CLXIII":[1,14],"CLXIV":[33,7],"CLXV":[43,7],"CLXVI":[60,6],"CLXVII":[85,7],"CLXVIII":[95,7],"CLXIX":[106,7],"CLXX":[136,7],"CLXXI":[166,6],"CLXXII":[173,7],"CLXXIII":[187,7],"CLXXIV":[234,7],"CLXXV":[272,7],"CLXXVI":[284,7],"CLXXVII":[288,9],"CLXXVIII":[301,7],"CLXXIX":[334,7],"CLXXX":[341,7],"CLXXXI":[380,7],"CLXXXII":[398,8],"CLXXXIII":[419,7],"CLXXXIV":[453,6],"CLXXXV":[468,7],"CLXXXVI":[475,7],"CLXXXVII":[493,6],"CLXXXVIII":[501,7],"CLXXXIX":[510,7],"CXC":[525,7],"CXCI":[529,8],"CXCII":[538,9],"CXCIII":[554,9],"CXCIV":[566,7],"CXCV":[598,6],"CXCVI":[605,10],"CXCVII":[616,6],"CXCVIII":[624,4]}
           
@@ -223,7 +230,7 @@ jobs:
           assert len(best)==1227 and all(len(i)==2 and i[0]['copy']!=i[1]['copy'] for i in best.values())
           print('RESULT',len(best),'pairs of new readings,',sum(len(r['layout']) for records in best.values() for r in records),'word coordinates')
           headnoise={4:{24,76,108,135,252,307,553},5:{30,280,356,600}}
-          trailnoise={4:{53,56,62,80,244,249,354,482},5:{38,100,104,222,397,540,570,574}}
+          trailnoise={4:{53,56,62,80,155,244,249,354,482},5:{38,100,104,222,397,540,570,574}}
           twos={(4,385),(5,17),(5,337),(5,449)}
           def crop(v,p,t,starts):
               ls=t.split('\n');a=0;b=len(ls)
@@ -246,6 +253,10 @@ jobs:
                   assert ls[b-1].startswith('FIN DU ')
                   b-=1
               while a<b and not ls[a]:a+=1
+              if p in headnoise[v]:
+                  assert re.search(r'PARLEMENTAIRE|CHAMBRE DES',ls[a],re.I),(v,p,ls[a])
+                  a+=1
+                  while a<b and not ls[a]:a+=1
               while b>a and not ls[b-1]:b-=1
               return '\n'.join(ls[a:b]),'\n'.join(ls[:a]),'\n'.join(ls[b:])
           def data(v):
@@ -261,6 +272,7 @@ jobs:
                   assert all(any(rd['leaf']==q['leaf'] and rd['copy']==q['copy'] for q in w['readings']) for rd in best[v,p])
                   s,pre,end=crop(v,p,b['text'],starts)
                   yield p,b,s,pre,end,w['readings'],best[v,p],c,starts.get(p)
+          
           
           # The original page remains in the source archive. Compare normalized words at
           # the same position in each reading. Count physical copies, not OCR passes.
@@ -389,25 +401,125 @@ jobs:
                   if head:head=dict(head,source_heading=pre)
                   yield dict(page=p,number=b['section'],heading=head,text=val,reading=c['reading'],source_tail=end,source_prefix=pre,edits=edits,review=u)
           
-          for v in (4,5):
-              for p,b,s,pre,end,old,new,c,head in data(v):
-                  if (v==4 and p in (74,330,338,386,426,439)) or (v==5 and p in (91,123,281,290)):
-                      trace(f'session{v}-{p}',[r['text'][:90] for r in new]+[w for r in new+old for w in r['text'].splitlines() if re.search(r'[sS][ée][a-z]{0,6} [dD][uue]|[.—-] *[Cc]hambre',w) and len(w)<80])
-                  for rd in new:
-                      for li in rd['text'].strip().splitlines()[1:]:
-                          if re.search(r'^[-—=. ]*(?:[Cc]ham[bp][rnt]e (?:des|de)|S[ée]an(?:ce|ee|ec) (?:du|des)).*\d',li) and len(li)<73 and not head:
-                              trace(f'heading{v}-{p}',li)
-                  if p%2==1 and p>1:
-                      trace(f'running{v}-{p}',[r['text'][:65].splitlines()[0] for r in new+old if r['text']][:5])
+          sittings={"4-74":["— Séance du 2 mars 1843. —","— Séance du 2 mars 1843. —"],"4-330":["— Séance du 9 mai 1844. —","— Séance du 9 mai 1844. —"],"4-338":["— Séance du 21 mai 184. —","— Séance du 21 mai 1844. —"],"4-386":["— Chambre des députés. — Séance du 81 mai 1844. —","— Chambre des députés. — Séance du 31 mai 1844. —"],"4-426":["— Chambre des pairs. — Séance du 10 juillet 1844. —","— Chambre des pairs. — Séance du 10 juillet 1844. —"],"4-439":["— Chambre des députés. — Sé du 5 août 1844, —","— Chambre des députés. — Séance du 5 août 1844. —"],"5-91":["— Chambre des pairs.—Séance du 29 mars 1846. —","— Chambre des pairs. — Séance du 19 mars 1846. —"],"5-123":["— Chambre des pairs. — Séance du 11 mai 1846. —","— Chambre des pairs. — Séance du 11 mai 1846. —"],"5-220":["— Séance du 29 mai 1846.—","— Séance du 29 mai 1846. —"],"5-241":["— Séance du 10 juin. —","— Séance du 10 juin. —"],"5-263":["— Séance du 11 juin 1846. —","— Séance du 11 juin 1846. —"],"5-275":["— Séance du 15 juin 1846. —","— Séance du 15 juin 1846. —"],"5-278":["— Séance du 16 juin 1846. —","— Séance du 16 juin 1846. —"],"5-281":["— Chambre des pairs. — Séance du 95 juin 1846. —","— Chambre des pairs. — Séance du 25 juin 1846. —"],"5-290":["= Séance du 81 août 1846. —","— Séance du 31 août 1846. —"],"5-443":["— Séance du 10 juin 1847. —","— Séance du 10 juin 1847. —"],"5-445":["— Séance du 11 juin 1847. —","— Séance du 11 juin 1847. —"],"5-502":["— Séance du 15 janvier 1848. —","— Séance du 15 janvier 1848. —"]}
           
-          for v in (4,5):
-              xx=list(readpages(v))
-              for r in xx:
-                  trace(f"p{v}-{r['page']}",r['text'])
-              counts=Counter((a,b) for r in xx for _,a,b,*_ in r['edits'])
-              trace(f'fix{v}',counts.most_common(80))
-              trace(f'odd{v}',Counter(x[1] for r in xx for x in r['review']).most_common(100))
-              trace(f'review{v}',[(r['page'],len(r['review']),len(r['edits'])) for r in sorted(xx,key=lambda x:-len(x['review']))[:25]])
-              trace(f'cases{v}',[a for r in xx for a in r['edits']][:120])
-              print('RESULT',v,len(xx),sum(len(r['edits']) for r in xx),'corrections and',sum(len(r['review']) for r in xx),'unresolved word variants')
+          possible_notes={4:{129,147,156,338,421,436,438,439,440,449,467,574,580,582,594},5:{61,136,148,151,234,278,281,290,399,612}}
+          exceptions={
+          (4,155):[('ce dernier. -','ce dernier.')],
+          (4,338):[('sint ut sunt auf non sint','sint ut sunt aut non sint'),('ce résultat-\n« tat','ce résultat')],
+          (5,1):[("séance du 40 janvier","séance du 10 janvier"),("L'h ble M. de Montalembert","L'honorable M. de Montalembert"),("elles seront courtes. |","elles seront courtes.")],
+          (5,2):[("le soutenir. 1} a eu","le soutenir. Il a eu"),("avec lur.","avec lui."),("ait tiré de [à","ait tiré de là"),("philanthropie chrétienne, Mais","philanthropie chrétienne. Mais")],
+          (5,510):[("séance du 45 janvier","séance du 15 janvier")],
+          (5,625):[("M. Odilon Barnor.","M. Odilon Barrot."),("—Avantde proposer","—Avant de proposer")],
+          (5,631):[("mis au voix","mis aux voix")]
+          }
+          def paragraph(s):
+              return line(s.replace('\n',' '))
+          def fragments(s):
+              blocks=[]
+              for t in re.split(r'\n[ \t]*\n+',s):
+                  if not t.strip():continue
+                  for u in re.split(r'(?m)(^— (?:Chambre des \w+\. — )?Séance du [^\n]+\. —$)',t):
+                      if not u.strip():continue
+                      if '\t' in u:
+                          for table,group in itertools.groupby(u.strip('\n').splitlines(),key=lambda l:'\t' in l):
+                              rows=list(group)
+                              if table:blocks.append(dict(kind='table',rows=[l.split('\t') for l in rows]))
+                              elif any(line(l) for l in rows):blocks.append(dict(kind='prose',text=line(" ".join(rows))))
+                          continue
+                      val=paragraph(u)
+                      if val in {p[1] for p in sittings.values()}:kind='sitting'
+                      elif re.match(r"^M[.,] |^MM[.,] |^Une voix|^Voix |^Plusieurs ",val):kind='speaker'
+                      else:kind='prose'
+                      blocks.append(dict(kind=kind,text=val))
+              return blocks
+          def weave(before,frag,boundary):
+              if before['kind'] not in ('prose','speaker') or frag['kind']!='prose':return False
+              l=before['text'];r=frag['text']
+              if not r or not l:return False
+              if (l.endswith(('-','‐')) and l[-2:-1].isalpha() and r[0].islower()):
+                  a=re.search(r'([^\W\d_]+)[\-‐]$',l);b=re.match(r'([^\W\d_]+)',r)
+                  if a and b:
+                      before['text']=l[:a.start()]+joined(a[1],b[1])+r[b.end():]
+                      return True
+              if r[0].islower() and not l.endswith(('.','!','?','»','…',')')) or boundary and (l.endswith((',',"'",'’',';')) or r[0] in ',.!?;:'):
+                  before['text']=l+('' if l[-1] in "'’" or r[0] in ',.' else ' ')+r
+                  return True
+              return False
+          def prepare(v):
+              xx=list(readpages(v));entries=[];notes=[];joins=[];ledger=[];changes=[];review=[];manual=[];sub=[];n=0
+              for rec in xx:
+                  p=rec['page'];s=rec['text']
+                  if rec['heading']:
+                      e=rec['heading']
+                      entries.append(dict(number=e['number'],label=e['title'],chamber=e['chamber'],date=e['date'],first=p,last=p,blocks=[]))
+                  cur=entries[-1]
+                  assert cur['number']==rec['number']
+                  cur['last']=p
+                  for old,new in exceptions.get((v,p),[]):
+                      if old in s:
+                          manual.append(dict(page=p,old=old,new=new))
+                          s=s.replace(old,new)
+                  k=str(v)+'-'+str(p)
+                  if k in sittings:
+                      old,new=sittings[k]
+                      assert s.count(old)==1,(v,p,old)
+                      s=s.replace(old,'\n\n'+new+'\n\n')
+                      sub.append(dict(page=p,section=rec['number'],source=old,reading=new))
+                  if p in possible_notes[v]:
+                      t,note=s.rsplit('\n\n',1)
+                      assert len(note)<210 and len(t)>35,(v,p,note[:80])
+                      notes.append(dict(page=p,number=rec['number'],source=note,reading=line(re.sub(r'^(?:.{1,5}?\s*(?=M{1,2}\. )|[¹*14] )','',note)),link='à vérifier'))
+                      s=t
+                  changes.append(dict(page=p,edits=rec['edits']))
+                  if rec['review']:review.append(dict(page=p,section=rec['number'],variants=rec['review']))
+                  for l in ('edits','review','text'):del rec[l]
+                  rec['reading_text']=s
+                  rec['plain_sha256']=h(s.encode())
+                  assert s.strip()
+                  assert not re.search(r'HISTOIRE PARLEMENTAIRE (DE|LE) FRANCE|^CHAMBRE DES (PAIRS|DÉPUTÉS).+18\d\d',s,flags=re.M),(v,p)
+                  ledger.append(rec)
+                  frags=fragments(s)
+                  assert frags
+                  for j,blk in enumerate(frags):
+                      blk['page']=p;blk['to']=p
+                      blocks=cur['blocks'];boundary=bool(blocks) and j==0
+                      if blocks and weave(blocks[-1],blk,boundary):
+                          if boundary:joins.append([p-1,p,'joined'])
+                          blocks[-1]['to']=p
+                      else:
+                          if boundary:joins.append([p-1,p,'separate'])
+                          blocks.append(blk)
+              assert len(entries)==std[v-1]['sections']
+              assert len(joins)+len(entries)==len(xx)
+              assert len(notes)==len(possible_notes[v])
+              assert len(sub)==sum(k.startswith(str(v)+'-') for k in sittings)
+              assert [t['reading'] for t in sub]==[b['text'] for e in entries for b in e['blocks'] if b['kind']=='sitting']
+              assert all(e['blocks'] and {p for b in e['blocks'] for p in range(b['page'],b['to']+1)}==set(range(e['first'],e['last']+1)) for e in entries)
+              tables=[b for e in entries for b in e['blocks'] if b['kind']=='table']
+              assert {t['page'] for t in tables}==({45,116,117,119,129} if v==4 else {259})
+              assert sum(len(t['rows']) for t in tables)==(78 if v==4 else 25)
+              assert len(set(r['plain_sha256'] for r in ledger))==len(ledger)
+              if v==4:
+                  assert ledger[291]['reading_text'].startswith('faits et de tous les rapports') and ledger[293]['reading_text'].startswith('insignifiantes')
+                  assert 'quelques lignes insignifiantes' in ' '.join(b.get('text','') for e in entries if e['number']=='CXLIV' for b in e['blocks'])
+              save(f'T{v}/sections.json',entries)
+              save(f'T{v}/pages.json',ledger)
+              save(f'T{v}/notes.json',notes)
+              save(f'T{v}/sittings.json',sub)
+              save(f'T{v}/joins.json',joins)
+              save(f'T{v}/changes.json',changes)
+              save(f'T{v}/manual.json',manual)
+              save(f'T{v}/review.json',review)
+              save(f'T{v}/coordinates.json',[[dict(copy=x['copy'],leaf=x['leaf'],page=x['page'],confidence=x['confidence']) for x in best[v,p]] for p in range(1,len(ledger)+1)])
+              print('RESULT',v,'speeches',len(entries),'secondary sittings',len(sub),'pages',len(xx),'joins',Counter(x[2] for x in joins),'notes to link',len(notes),'changes',sum(len(r['edits']) for r in changes),'single word flags',sum(len(r['variants']) for r in review),'pages with variants',len(review),'additional corrections',len(manual))
+              return entries
+          later={i:prepare(i) for i in (4,5)}
+          
+          for v,parts in (early|later).items():
+              sample=[]
+              for a in parts:
+                  flat=' '.join(q.get('text','') for q in a['blocks'])
+                  sample.append([a['number'],len(flat),flat[:41],flat[-32:]])
+              trace('spot'+str(v),sample)
           PY
