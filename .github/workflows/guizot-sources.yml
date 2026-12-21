@@ -1,4 +1,4 @@
-name: Guizot · align public texts I–V
+name: Guizot · verify anomalous print pagination
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
@@ -20,15 +20,6 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: incoming
-      - name: Verify the first three public transcriptions
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: '50900497805'
-          pattern: Guizot-I-III-*
-          merge-multiple: true
-          digest-mismatch: error
-          path: earlier
       - name: Match physical folios, compare texts and check speech labels
         run: |
           python3 -m pip -q install --only-binary=:all: rapidfuzz
@@ -209,284 +200,28 @@ jobs:
           197|616|D|12 février 1848|Discussion de l’Adresse à la Chambre des députés
           198|624|D|23 février 1848|Chambre des députés"""
           
-          import csv, shutil
-          from collections import defaultdict,Counter
-          out=Path('public-texts')
-          def sha(data):return hashlib.sha256(data).hexdigest()
-          def save(relative,data):
-              location=out/relative
-              location.parent.mkdir(parents=True,exist_ok=True)
-              location.write_text(data,encoding='utf-8')
-          def savejson(relative,obj):
-              save(relative,json.dumps(obj,ensure_ascii=False,indent=1)+'\n')
-          def strip_marks(s):
-              s=ud.normalize('NFC',s).replace('\u00ad','-').replace('ﬁ','fi').replace('ﬂ','fl').replace('\u00a0',' ')
-              s=s.replace('\r','')
-              return re.sub(r'\n{3,}','\n\n','\n'.join(compact(a) for a in s.splitlines())).strip()
-          def body_text(p,raw):
-              s=strip_marks(raw)
-              lines=s.splitlines()
-              if not lines:return ''
-              l0=plain(lines[0])
-              if len(l0)<6 and len(lines)>=2 and l0.isdigit():
-                  lines=lines[1:]
-                  while lines and not lines[0]:lines.pop(0)
-                  l0=plain(lines[0]) if lines else ''
-              if len(l0)<71 and lines:
-                  a=re.sub('^[0-9]{1,3}','',l0)
-                  targets=['chambredesdeputes','chambredespairs','histoireparlementairedefrance']
-                  if any(fuzz.ratio(t,a[:len(t)])>73 for t in targets) and not (p==1 and 'histoire' in l0):lines.pop(0)
-              while lines and (not lines[-1] or re.match(r'^(digitized|d[il]gitized|google|g[o0]{2}gle|numéris[ée])',lines[-1],re.I)):lines.pop()
-              return '\n'.join(lines).strip()
-          def textwords(s):return re.finditer(r"[^\W\d_]+",s,re.UNICODE)
-          def train(s):
-              # Independent French reference vocabulary from the same author's first three volumes.
-              return Counter(t.group().casefold() for t in textwords(s))
-          def compare_variants(v,p,sets,alignments,lex):
-              lanes=[]
-              for j,z in enumerate(sets):
-                  if p not in alignments[j]:continue
-                  idx,match=alignments[j][p]
-                  w=z[idx]
-                  for layer in ('tess','archive'):
-                      s=body_text(p,w[layer])
-                      if not s:continue
-                      x=plain(s)
-                      tokens=[a.group().casefold() for a in textwords(s)]
-                      words=[a for a in tokens if len(a)>=2]
-                      known=sum(1 for a in words if a in lex)/max(1,len(words))
-                      confidence=w['conf'] if layer=='tess' else None
-                      noise=len(re.findall(r'[□►^|=~{}*_<>\\\[\]@�]',s))/max(len(s),1)
-                      lanes.append(dict(j=j,leaf=idx,layer=layer,confidence=confidence,s=s,flat=x,known=known,noise=noise,tokens=tokens,match=match))
-              if not lanes:raise ValueError(('empty page',v,p))
-              lengths=sorted(len(z['flat']) for z in lanes);target=statistics.median(lengths)
-              for z in lanes:
-                  comparisons={}
-                  for y in lanes:
-                      if y['j']==z['j']:continue
-                      sim=fuzz.ratio(z['flat'],y['flat'])/100
-                      comparisons[y['j']]=max(comparisons.get(y['j'],0),sim)
-                  z['support']=max(comparisons.values(),default=0)
-                  z['agreement']=statistics.mean(comparisons.values()) if comparisons else 0.
-                  coverage=min(1,len(z['flat'])/max(1,target))
-                  z['rank']=.50*z['known']+.31*z['agreement']+.09*(z['confidence'] or 0)/100+.1*coverage-min(.25,z['noise']*3)
-                  if len(z['flat'])<target*.72 and target>100:z['rank']-=.35
-              lanes.sort(key=lambda z:z['rank'],reverse=True)
-              return lanes
-          def correct(v,p,lanes,lex):
-              # Keep the base layout. Only change an anomalous token if other scans agree
-              # on the full word, immediate neighbours agree, and the replacement exists
-              # in the independent reference vocabulary. Retain every alternative.
-              base=lanes[0];a=base['tokens']
-              votes=defaultdict(lambda:defaultdict(set))
-              for z in lanes[1:]:
-                  if z['j']==base['j']:continue
-                  b=z['tokens']
-                  for op,i,q,j,h in Levenshtein.opcodes(a,b):
-                      if op=='equal':
-                          for k in range(i,q):votes[k][a[k]].add(z['j'])
-                      if op=='replace' and q==i+1 and h==j+1 and i*j!=0 and q<len(a) and h<len(b) and a[i-1]==b[j-1] and a[q]==b[h]:
-                          votes[i][b[j]].add(z['j'])
-              text=base['s']
-              parts=[];offset=0;changed=[];todo=[]
-              for i,m in enumerate(textwords(text)):
-                  old=m.group();key=old.casefold()
-                  if key in lex or key in votes[i] or len(key)<4 or not old.islower():continue
-                  fixes=[w for w in votes[i] if len(votes[i][w])>=2 and len(w)>=4 and lex[w]>=2 and Levenshtein.distance(w,key,score_cutoff=2)<=2 and len(w)>=len(key)-1]
-                  if len(fixes)==1:
-                      new=fixes[0]
-                      parts.append(text[offset:m.start()]);parts.append(new)
-                      offset=m.end()
-                      changed.append([i+1,old,new])
-                  elif len(key)>=5 and not any(key in lane['tokens'] for lane in lanes[1:] if lane['j']!=base['j']):
-                      todo.append([i+1,old])
-              parts.append(text[offset:])
-              return ''.join(parts),changed,todo
-          def saveTable(relative,records):
-              q=out/relative
-              q.parent.mkdir(parents=True,exist_ok=True)
-              with q.open('w',encoding='utf-8',newline='') as f:
-                  w=csv.DictWriter(f,fieldnames=list(records[0]),delimiter='\t')
-                  w.writeheader();w.writerows(records)
-          def process(v,lex):
-              ids=catalogue[str(v)]
-              records=[readSource(k) for k in ids]
-              sets=[r[0] for r in records]
-              alignments=align(v,sets)
-              entries=titles(v,sets,alignments)
-              for e in entries:
-                  assert e['number']==roman(e['entry'])
-              root=f'T{v}/'
-              savejson(root+'archives.json',[r[1] for r in records])
-              savejson(root+'sections.json',entries)
-              pages=[];checks=[];sources=[];edits=[];variations=[];reading=[]
+          for v in [4,5]:
+              sets=[readSource(k)[0] for k in catalogue[str(v)]]
+              al=align(v,sets)
+              ref=reference(v,sets)
+              tests=([*range(113,133),144,146,147,148,291,292,293,294] if v==4 else [61,62,63,64,87,88,89,90,91,92,*range(218,226),*range(257,262),274,275,284,285,286,287,288,289,290,422,423,424,425,511,551,560,618,619,620,621])
+              for p in tests:
+                  x=ref[p]
+                  neighbors=sorted([(round(fuzz.ratio(x,ref[j])),j) for j in range(p-5,p+6) if j!=p],reverse=True)
+                  seg=[]
+                  for k,S in enumerate(sets):
+                      n=al[k].get(p,(p+offsets(v,k),))[0];w=S[n]
+                      seg.append((n,al[k].get(p,(0,0))[1],w['conf'],compact(w['tess'])[:54],compact(w['tess'])[-29:]))
+                  log('BOOK',v,p,neighbors[0],json.dumps(seg,ensure_ascii=False))
+              for k,S in enumerate(sets):
+                  seen={n for n,v0 in al[k].values()}
+                  unused=[(n,len(w['flat']),compact(w['tess'])[:99]) for n,w in S.items() if n not in seen and n<max(seen) and len(w['flat'])>180]
+                  log("UNUSED",v,k,json.dumps(unused,ensure_ascii=False))
+                  for n in ([p+11 for p in range(116,127)] if v==4 else range(256+[10,11,17][k],263+[10,11,17][k])):
+                      w=S[n];log('AREA',v,k,n,len(w['tess']),compact(w['tess'])[:125],compact(w['tess'])[-63:])
+              for j in range(1,6):
+                  pairs=sorted([(round(fuzz.ratio(ref[p],ref[p+j]),2),p,p+j) for p in ref if p+j in ref],reverse=True)
+                  log('DUP',v,j,[p for p in pairs if p[0]>60][:20])
               for p in main_leaves(v):
-                  lanes=compare_variants(v,p,sets,alignments,lex)
-                  z=lanes[0];text,changes,suspect=correct(v,p,lanes,lex)
-                  status=[]
-                  if z['support']<.85:status.append('accord')
-                  if z['known']<.84:status.append('vocabulaire')
-                  if z['confidence'] is not None and z['confidence']<84:status.append('confiance')
-                  if len(text)<400:status.append('court')
-                  if v==4 and p in (116,117,119):status.append('tableau')
-                  if v==4 and p in (292,293):status.append('lacune_exemplaire_1')
-                  if len({a['j'] for a in lanes})<2:status.append('unique')
-                  if not text:raise ValueError(('no text',v,p))
-                  section=max(e['entry'] for e in entries if e['printed_page']<=p)
-                  base=ids[z['j']]
-                  check=dict(page=p,section=roman(section),copy=base,leaf=z['leaf'],layer=z['layer'],confidence=z['confidence'],agreement=round(z['support'],3),ref_words=round(z['known'],3),characters=len(text),changes=len(changes),review_tokens=len(suspect),flags=','.join(status))
-                  for i in range(3):check['leaf_'+str(i+1)]=alignments[i].get(p,('',))[0]
-                  checks.append(check)
-                  if changes:edits.append(dict(page=p,replacements=changes))
-                  if suspect:variations.append(dict(page=p,unconfirmed=suspect))
-                  pages.append(dict(page=p,section=roman(section),text=text))
-                  sources.append(dict(page=p,readings=[dict(copy=ids[q['j']],leaf=q['leaf'],layer=q['layer'],confidence=q['confidence'],text=sets[q['j']][q['leaf']][q['layer']]) for q in lanes]))
-                  reading.append(text)
-              save(root+'transcription.txt','\n\f\n'.join(reading)+'\n')
-              save(root+'pages.jsonl',''.join(json.dumps(rec,ensure_ascii=False)+'\n' for rec in pages))
-              save(root+'witnesses.jsonl',''.join(json.dumps(rec,ensure_ascii=False)+'\n' for rec in sources))
-              saveTable(root+'checks.tsv',checks)
-              savejson(root+'changes.json',edits)
-              savejson(root+'review.json',variations)
-              for p in ([1,116,117,119,291,292,293,294,298,309,318,319,320,321,322,596] if v==4 else [1,234,398,566,630,631]):
-                  x=pages[p-1]['text']
-                  log('SAMPLE',v,p,len(x),compact(x)[:66],'...',compact(x)[-58:])
-              factors=Counter(a for b in checks for a in b['flags'].split(',') if a)
-              repeat=[(a+1,a+2) for a in range(len(pages)-1) if fuzz.ratio(plain(reading[a]),plain(reading[a+1]))>72]
-              summary=dict(volume=v,sections=len(entries),pages=len(pages),characters=sum(len(t) for t in reading),witnesses=ids,adjustments=sum(a['changes'] for a in checks),flags=dict(factors),repeat=repeat)
-              log('SCORE',summary)
-              log('QUALITY',v,[(q['page'],q['agreement'],q['ref_words']) for q in sorted(checks,key=lambda q:q['ref_words'])[:12]],Counter((a['copy'],a['layer']) for a in checks))
-              log('LOW',v,[a['page'] for a in checks if a['agreement']<.7][:60])
-              return summary,entries
-          instructions="""François Guizot
-          Histoire parlementaire de France
-          Recueil complet des discours prononcés dans les Chambres de 1819 à 1848
-          Paris, Michel Lévy frères, 1863–1864
-          
-          Transcriptions des sources et concordance des exemplaires
-          Les relevés automatiques des tomes IV et V exigent une relecture avant toute
-          utilisation éditoriale. Aucun score ne certifie la fidélité d'un passage.
-          
-          Chaque tome dispose d’un répertoire, de T1 à T5. Le catalogue donne les sources.
-          Pour T1 à T3, consulter I-III.txt. Le texte suit l’ordre des blocs de l’édition
-          numérique. Les numéros de ligne de sections.json commencent à 1. L’introduction
-          du tome I précède les discours. La table du tome III identifie la seconde entrée
-          CIII sous le numéro CIII bis, ce qui donne 199 entrées de I à CXCVIII.
-          
-          Tomes IV et V
-          Les discours occupent les pages 1 à 596 du tome IV et 1 à 631 du tome V.
-          Les textes sont issus de numérisations répertoriées par Internet Archive.
-          Les identifiants et les empreintes des couches de texte figurent dans archives.json.
-          Pour consulter une page, compléter https://archive.org/details/ avec l’identifiant
-          de l’exemplaire. Le numéro de vue (leaf) commence à 1 dans chaque fichier source.
-          Les scans de Toronto servent au repérage de la pagination. Dans le tome IV,
-          les pages 292 et 293 du 13 avril 1844 sont rétablies à partir des autres copies.
-          Le redoublement des pages 320 et 321 dans la première copie est exclu.
-          
-          transcription.txt conserve un saut de page entre deux pages imprimées.
-          pages.jsonl donne une ligne par page, avec numéro du discours et texte.
-          sections.json et sommaire-IV-V.tsv relient les discours aux pages imprimées.
-          witnesses.jsonl conserve les lectures concurrentes, y compris les titres courants.
-          La couche archive provient du texte DjVu. La couche tess est une nouvelle lecture
-          par Tesseract, modèle français. Les césures et les notes restent à examiner.
-          
-          La transcription retient par page la lecture qui concorde le mieux avec les
-          autres copies et le vocabulaire des trois premiers tomes. Les titres courants
-          les plus reconnaissables sont écartés. Une correction ponctuelle demande deux
-          autres exemplaires concordants et une forme attestée dans les tomes I à III.
-          changes.json précise les mots remplacés. Les positions sont comptées à partir
-          de 1 parmi les suites de lettres du texte de la page. review.json recense
-          des mots isolés à examiner et peut inclure des noms propres corrects.
-          checks.tsv donne l’exemplaire choisi, le numéro de vue de chaque témoin,
-          le degré d’accord le plus élevé entre deux copies, les remplacements et les
-          points à examiner. Vérifier en priorité les tableaux, les dates, les chiffres,
-          les notes et les passages où les différentes lectures divergent.
-          
-          Pour contrôler le contenu extrait, exécuter sha256sum -c SHA256SUMS depuis
-          le dossier contenant ce fichier.
-          """
-          
-          prior=Path('earlier')
-          for row in (prior/'SHA256SUMS').read_text().splitlines():
-              checksum,rel=row.split('  ',1)
-              assert sha((prior/rel).read_bytes())==checksum
-          shutil.copytree(prior,out)
-          (out/'SHA256SUMS').unlink()
-          (out/'LIRE.txt').rename(out/'I-III.txt')
-          volumes=json.loads((out/'catalogue.json').read_text())
-          lex=Counter()
-          labels=[]
-          for v in (1,2,3):
-              vol=out/f'T{v}'
-              text=(vol/'transcription.txt').read_text()
-              lex.update(train(text))
-              L=text.splitlines()
-              for e in json.loads((vol/'sections.json').read_text()):
-                  assert L[e['line']-1]==e['source_label']
-                  labels.append(e['number'])
-          later=[]
-          for v in (4,5):
-              summary,entries=process(v,lex)
-              volumes.append(summary);later+=entries
-              labels.extend(e['number'] for e in entries)
-          expect=[roman(n) for n in range(1,199)]
-          expect.insert(expect.index('CIV'),'CIII bis')
-          assert labels==expect
-          assert len(set(labels))==199
-          savejson('catalogue.json',volumes)
-          saveTable('sommaire-IV-V.tsv',later)
-          save('LIRE.txt',instructions)
-          save('SHA256SUMS',''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in sorted(out.rglob('*')) if p.is_file()))
-          log("DONE",len(labels),'entries',len(later),'indexed in later scans',sum(q['pages'] for q in volumes[-2:]),'printed pages',sum(q['characters'] for q in volumes[-2:]),'characters',sha((out/'SHA256SUMS').read_bytes()))
+                  if len(ref[p])<265:log('SHORT',v,p,len(ref[p]),compact(sets[0][toronto(v,p)]['tess'])[:60])
           PY
-      - name: Check pagination and source references independently
-        run: |
-          python3 -u - <<'PY'
-          import hashlib,json,re,statistics,csv
-          from pathlib import Path
-          from collections import Counter
-          folder=Path('public-texts')
-          def dig(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-          m=(folder/'SHA256SUMS').read_text().splitlines()
-          for l in m:
-              s,name=l.split('  ',1)
-              assert dig(folder/name)==s
-          assert len(m)==sum(f.is_file() for f in folder.rglob('*'))-1
-          std=json.loads((folder/'catalogue.json').read_text())
-          assert [e['sections'] for e in std]==[44,34,48,37,36]
-          for v,n in [(4,596),(5,631)]:
-              root=folder/f'T{v}'
-              sec=json.loads((root/'sections.json').read_text())
-              pgs=[json.loads(l) for l in (root/'pages.jsonl').read_text().splitlines()]
-              variants=[json.loads(l) for l in (root/'witnesses.jsonl').read_text().splitlines()]
-              chk=list(csv.DictReader((root/'checks.tsv').open(encoding='utf-8'),delimiter='\t'))
-              reading=(root/'transcription.txt').read_text().removesuffix('\n').split('\n\f\n')
-              assert len(pgs)==len(variants)==len(reading)==len(chk)==n
-              assert not std[v-1]['repeat']
-              assert [s['printed_page'] for s in sec]==sorted(set(s['printed_page'] for s in sec))
-              assert all(pgs[t['printed_page']-1]['section']==t['number'] for t in sec)
-              assert [t['entry'] for t in sec]==list(range(126,163) if v==4 else range(163,199))
-              sources=Counter()
-              for i,(p,raw,t,b) in enumerate(zip(pgs,variants,reading,chk),1):
-                  assert i==p['page']==raw['page']==int(b['page'])
-                  assert p['text']==t and len(t)>0 and '\ufffd' not in t and '\x00' not in t
-                  sources[len({q['copy'] for q in raw['readings']})]+=1
-              for j in range(1,4):
-                  refs=[int(b['leaf_'+str(j)]) for b in chk if b['leaf_'+str(j)]]
-                  if refs!=sorted(set(refs)):print('ORDER',v,j,[(x,y)for x,y in zip(refs,refs[1:]) if x>=y][:15])
-              if v==4:
-                  assert all(not x['leaf_1'] for x in chk[291:293])
-                  assert all(x['leaf_2'] for x in chk[291:293])
-                  assert int(chk[293]['leaf_1'])==302 and int(chk[321]['leaf_1'])==332
-                  assert all('CXLIV'==p['section'] for p in pgs[290:294])
-              print('RESULT',v,len(sec),n,'leaves',dict(sources),'mean pair agreement',round(statistics.mean(float(k['agreement']) for k in chk),4),'headings to reconcile',[k['number'] for k in sec if k['detected']!=k['printed_page']])
-          print('DONE','sha256 checks',len(m),dig(folder/'SHA256SUMS'))
-          PY
-      - name: Retain public transcripts and source checks
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Guizot-I-V-textes-publics
-          path: public-texts
-          if-no-files-found: error
-          retention-days: 60
-          compression-level: 9
