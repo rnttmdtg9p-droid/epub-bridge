@@ -262,13 +262,108 @@ jobs:
                   s,pre,end=crop(v,p,b['text'],starts)
                   yield p,b,s,pre,end,w['readings'],best[v,p],c,starts.get(p)
           
-          for v in (4,5):
+          # The original page remains in the source archive. Compare normalized words at
+          # the same position in each reading. Count physical copies, not OCR passes.
+          import itertools
+          tok=re.compile(r"[^\W_]+",re.UNICODE)
+          voc=Counter()
+          compounds=Counter()
+          for v in (1,2,3):
+              for part in early[v]:
+                  for q in part['blocks']:
+                      t=q['text'].casefold()
+                      voc.update(tok.findall(t))
+                      compounds.update(re.findall(r"\b[^\W\d_]+-[^\W\d_]+\b",t))
+          def joined(left,right):
+              a=left.lower();b=right.lower()
+              if compounds[a+'-'+b] or a in ('très','quatre','celles','celle','celui','ceux','cette','a','avez','est','faut','peut','c','moi','lui','vous','nous','eux','soi','elle','elles','t','a-t','celui','grande','vingt','demi','saint','sainte','vice','ex','sous','non','peut','au','puis','avez','suis','après','près','cinq','vingt','soixante','sept','huit','quelques','quelque','ces','dit','croyez','sera','dites','aussi','tout','là','terre','lui','royaume') and not voc[a+b]:return left+'-'+right
+              if b in ('t','il','ils','elle','elles','nous','vous','lui','même','mêmes','je','ce','ces','ci','là','on','moi','tu','en','être','un') and not voc[a+b]:return left+'-'+right
+              if left[-1].islower() and right[0].isupper():return left+'-'+right
+              return left+right
+          hyph=re.compile(r"([^\W\d_]+)[\-¬‐]\s*\n\s*([^\W\d_]+)")
+          def dehy(t):return hyph.sub(lambda m:joined(m[1],m[2]),t.replace('\u00ad','-').replace('’',"'").replace('ʼ',"'"))
+          def votes(old,a,rows):
+              evidence=defaultdict(lambda:defaultdict(list))
+              base=[x[0].casefold() for x in a]
+              for r in rows:
+                  alt=dehy(r['text'])
+                  spans=list(tok.finditer(alt))
+                  other=[x[0].casefold() for x in spans]
+                  if not other:continue
+                  for op,x,y,u,w in Levenshtein.opcodes(base,other):
+                      if op=='equal':
+                          for i,j in zip(range(x,y),range(u,w)):
+                              evidence[i][base[i]].append((r['copy'],r.get('layer','best'),spans[j][0]))
+                      elif op=='replace' and y-x==w-u and y-x<=5:
+                          for i,j in zip(range(x,y),range(u,w)):
+                              evidence[i][other[j]].append((r['copy'],r.get('layer','best'),spans[j][0]))
+              return evidence
+          def support(q):
+              return len({c for c,k,w in q}),sum(k=='best' for c,k,w in q),len(q)
+          def fix(v,p,t,rows):
+              src=dehy(t)
+              a=list(tok.finditer(src))
+              ev=votes(src,a,rows)
+              edits=[];unresolved=[];proposals=[];outp=[];last=0
+              for i,m in enumerate(a):
+                  x=m[0];kk=x.casefold();d=ev[i]
+                  cur=support(d.get(kk,[]))
+                  alternatives=[]
+                  for k,q in d.items():
+                      if k==kk:continue
+                      n,bb,alln=support(q)
+                      if n<2:continue
+                      if len(k)<2 or not k.isalpha() or not x.isalpha():continue
+                      dist=Levenshtein.distance(kk,k)
+                      if dist>max(1,min(4,len(k)//3+1)):continue
+                      if len(k)<4 and dist>1:continue
+                      if len(k)<3 and (voc[k]<20 or voc[kk] or alln<3):continue
+                      if not voc[k] and (len(k)<5 or bb<2 or alln<3 or voc[kk]):continue
+                      if voc[kk] and (cur[0]>1 or not voc[k] or alln<4 or bb<1 or len(k)<4):continue
+                      if n<cur[0] and bb<2:continue
+                      if alln<=cur[2] and not (bb==2 and cur[1]==0 and voc[k] and not voc[kk]):continue
+                      if n==cur[0] and bb==cur[1] and alln<=cur[2]+1:continue
+                      if not (bb==2 or alln>=3 or (voc[k]>=3 and not voc[kk] and cur[0]==1 and len(k)>=4)):continue
+                      y=Counter(u for _,_,u in q).most_common(1)[0][0]
+                      if y[1:].isupper() or (not y[1:].islower() and len(y)>=2):y=y.capitalize() if y[:1].isupper() else y.lower()
+                      if x[0].isupper() and not y[0].isupper() and not any(w[0].isupper() for c,l,w in q):
+                          if not (kk.startswith(('f','l','j','i','g')) and not voc[kk] and len(k)>2 and bb>=1):continue
+                      alternatives.append((y,n,bb,alln))
+                  if len(alternatives)==1:
+                      y,n,bb,alln=alternatives[0]
+                      proposals.append((m.start(),m.end(),y))
+                      edits.append([i+1,x,y,n,bb,alln])
+                  elif (len(kk)>=4 and not voc[kk] and (cur[0]<2 or cur[2]<3)) or (any(c.isdigit() for c in kk) and len(kk)>=2 and (cur[0]<2 or cur[2]<3)):
+                      alts=sorted(((k,support(z)) for k,z in d.items() if k!=kk),key=lambda y:y[1],reverse=True)
+                      if alts or cur[2]<2:unresolved.append([i+1,x,cur,alts[:3]])
+              for start,end,y in proposals:
+                  outp.extend((src[last:start],y));last=end
+              outp.append(src[last:])
+              return ''.join(outp),edits,unresolved
+          
+          def cleanup(t):
+              t=re.sub(r'(?i)\b(M[.,] +)(Gui[zsx][oô][rlt]|Guor|Guizot)\b',r'\1Guizot',t)
+              t=re.sub(r'(?i)(M\. Guizot) +,',r'\1,',t)
+              return t
+          def readpages(v):
               for p,b,s,pre,end,old,new,c,head in data(v):
-                  if p<=2 or p in (220,625,596,48,510) or head:
-                      trace(f'read{v}-{p}',[r['text'][:(780 if p==1 else 295)] for r in new])
-                  if p==220 or p in (624,625,596,631,385,17,292,293):
-                      trace(f'tail{v}-{p}',[r['text'][-160:] for r in new])
-                  if p in (220,330,245,275,263,278,288,241,74,502):
-                      trace(f'chron{v}-{p}',[l for r in new+old for l in r['text'].splitlines() if re.search(r'S[ée]an|MAI 184|JUIN 184|F[ÉE]VRIER',l) and len(l)<64])
-              print('RESULT',v,'headers, explicit crop boundaries, signatures and page alignment verified')
+                  if c['reading']=='transcribed':val=s;edits=[];u=[]
+                  else:val,edits,u=fix(v,p,s,old+new)
+                  if (v,p)==(5,220):
+                      assert all(re.search('29 mai 1846',r['text']) for r in new)
+                      val=val.replace('Séance du 39 mai 1846','Séance du 29 mai 1846')
+                  if c['reading']!='transcribed':val=cleanup(val)
+                  if head:head=dict(head,source_heading=pre)
+                  yield dict(page=p,number=b['section'],heading=head,text=val,reading=c['reading'],source_tail=end,source_prefix=pre,edits=edits,review=u)
+          
+          for v in (4,5):
+              xx=list(readpages(v))
+              for r in xx:
+                  trace(f"p{v}-{r['page']}",r['text'])
+              counts=Counter((a,b) for r in xx for _,a,b,*_ in r['edits'])
+              trace(f'fix{v}',counts.most_common(80))
+              trace(f'odd{v}',Counter(x[1] for r in xx for x in r['review']).most_common(100))
+              trace(f'review{v}',[(r['page'],len(r['review']),len(r['edits'])) for r in sorted(xx,key=lambda x:-len(x['review']))[:25]])
+              trace(f'cases{v}',[a for r in xx for a in r['edits']][:120])
+              print('RESULT',v,len(xx),sum(len(r['edits']) for r in xx),'corrections and',sum(len(r['review']) for r in xx),'unresolved word variants')
           PY
