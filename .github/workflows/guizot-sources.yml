@@ -66,7 +66,7 @@ jobs:
               for a in root.xpath('//style|//script|//*[@id="pg-header" or @id="pg-footer"]'):a.drop_tree()
               labels=[roman(i) for i in range((1,45,79)[v-1],(45,79,126)[v-1])]
               if v==3:labels.insert(labels.index('CIV'),'CIII bis')
-              normalize=lambda s:re.sub(r'[\s.]+','',s).upper()
+              normalize=lambda s:re.sub(r'[\s.]+','',re.sub(r'\(\s*p\.\s*[0-9]+\s*\)','',s)).upper()
               rawlabels=[normalize(k.replace(" bis","")) for k in labels]
               heads=[];rows=[];points=[]
               for e in root.xpath('//body//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::pre or self::p or self::tr or self::li]'):
@@ -79,7 +79,7 @@ jobs:
               seq=[h for i,h in heads]
               start=next((i for i,t in enumerate(seq) if seq[i:i+len(labels)]==rawlabels),None)
               log('SRC','Vol',v,'lines',len(rows),'possible headings',len(seq),'match',start)
-              if start is None:log("ERR",v,seq)
+              if start is None:log("ERR",v,seq,[compact(z.text_content())[:45] for z in root.xpath("//h2|//h3")][:64])
               assert start is not None
               for j,(k,label) in enumerate(heads[start:start+len(labels)]):
                   assert rawlabels[j]==label
