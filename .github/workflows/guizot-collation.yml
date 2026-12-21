@@ -405,6 +405,7 @@ jobs:
           
           possible_notes={4:{129,147,156,338,421,436,438,439,440,449,467,574,580,582,594},5:{61,136,148,151,234,278,281,290,399,612}}
           exceptions={
+          (5,391):[('\n\nCHAMBRE DES DÉPUTÉS. —%6 MARS 1847. sol\n\n',' ')],
           (4,155):[('ce dernier. -','ce dernier.')],
           (4,338):[('sint ut sunt auf non sint','sint ut sunt aut non sint'),('ce résultat-\n« tat','ce résultat')],
           (5,1):[("séance du 40 janvier","séance du 10 janvier"),("L'h ble M. de Montalembert","L'honorable M. de Montalembert"),("elles seront courtes. |","elles seront courtes.")],
@@ -516,10 +517,100 @@ jobs:
               return entries
           later={i:prepare(i) for i in (4,5)}
           
+          
+          def writebytes(name,b):
+              f=out/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)
+          def tsv(name,columns,rows):
+              f=io.StringIO()
+              wr=csv.writer(f,delimiter='\t',lineterminator='\n')
+              wr.writerow(columns);wr.writerows(rows)
+              writebytes(name,f.getvalue().encode())
+          def readn(v,file):
+              return json.loads((out/f'T{v}/{file}.json').read_text(encoding='utf-8'))
+          def make_catalog():
+              addr=[];seen=set();summary=[];review=[];sessions=[]
+              for v in range(1,6):
+                  sec=readn(v,'sections')
+                  for rec in sec:
+                      if rec['number'].startswith('Introduction'):continue
+                      key=rec['number']
+                      assert key not in seen
+                      seen.add(key)
+                      date=rec['session'] if v<4 else rec['chamber']+' — '+rec['date']
+                      first,last=('line','last_paragraph') if v<4 else ('first','last')
+                      addr.append([v,key,rec[first],rec[last],rec['label'],date])
+                      for b in rec['blocks']:
+                          if b['kind']=='sitting':sessions.append([v,key,b.get('page',b.get('line')),b['text']])
+                  pending=0
+                  if v>3:
+                      for p in readn(v,'review'):
+                          for i,term,copies,candidates in p['variants']:
+                              pending+=1
+                              review.append([v,p['section'],p['page'],i,term,' / '.join(q[0] for q in candidates),copies[0]])
+                  summary.append(dict(volume=v,speeches=sum(q[0]==v for q in addr),subsessions=sum(q[0]==v for q in sessions),blocks=sum(len(q['blocks']) for q in sec),reference_notes=len(readn(v,'notes')),notes_status='linked' if v<=3 else 'check anchors',word_variants=pending))
+              assert len(addr)==199 and [x['speeches'] for x in summary]==[44,34,48,37,36]
+              assert [x[1] for x in addr]==[e['number'] for v in range(1,6) for e in json.loads(z.read(f'T{v}/sections.json'))]
+              assert 'CIII bis' in seen
+              assert [a[1] for a in addr[102:105]]==['CIII','CIII bis','CIV']
+              assert all(tr[4] and tr[5] and tr[2]<=tr[3] for tr in addr)
+              assert all(k['word_variants']>0 for k in summary[-2:])
+              tsv('discours.tsv',['tome','numéro','première ligne ou page','dernière ligne ou page','intitulé','séance'],addr)
+              tsv('séances.tsv',['tome','discours','ligne ou page','intertitre'],sessions)
+              tsv('variantes.tsv',['tome','discours','page','position','lecture','autres lectures','exemplaires concordants'],review)
+              save('bilan.json',summary)
+              print('RESULT','coverage',len(addr),'sittings',len(sessions),'notes',[x['reference_notes'] for x in summary],'variants',len(review))
+              return summary
+          stats=make_catalog()
+          from collections import defaultdict
+          for f in z.namelist():
+              if not f.endswith('/'):writebytes('sources/transcriptions/'+f,z.read(f))
+          for i in (1,2,3):
+              assert h(a.read(f'T{i}/original.html'))==std[i-1]['sha256']
+              writebytes(f'sources/html/T{i}.html',a.read(f'T{i}/original.html'))
+          for f in Path('accurate').glob('*.json'):
+              assert h(f.read_bytes())==hashes[f.stem]
+              writebytes('sources/lectures/'+f.name,f.read_bytes())
+          xtra=[]
+          for v in (4,5):
+              pp=readn(v,'pages')
+              counts=Counter()
+              for p,r in enumerate(pp,1):
+                  x=r['reading_text']
+                  if r['reading']=='transcribed':continue
+                  reasons=[]
+                  if re.search(r'\b(?:4[78]\d\d|18(?:[5-9]\d|49))\b',x):reasons.append("date ou nombre")
+                  if len(re.findall(r'\d+',x))>=25 or len(re.findall(r'(?m)^[^\n]{1,46}\.{2,}\s*[\d ,.]+$',x))>=4:reasons.append("chiffres, vote ou tableau")
+                  if re.search(r'(?m)^[—= -]*M[.,] *[A-ZÉÀ][^ .\n]+[., ]*—',x):reasons.append('noms des orateurs')
+                  if re.search(r'[\[\]{}|^~=<>#%\\_]',x):reasons.append("caractères à vérifier")
+                  if not reasons:continue
+                  counts.update(reasons)
+                  xtra.append([v,r['number'],p,', '.join(reasons)])
+              print('CHECK',v,dict(counts))
+          tsv('pages-a-controler.tsv',['tome','discours','page','indications'],xtra)
           for v,parts in (early|later).items():
               sample=[]
               for a in parts:
                   flat=' '.join(q.get('text','') for q in a['blocks'])
                   sample.append([a['number'],len(flat),flat[:41],flat[-32:]])
               trace('spot'+str(v),sample)
+          writebytes('LIRE.txt',"François Guizot\nHistoire parlementaire de France\nRecueil complet des discours prononcés dans les Chambres de 1819 à 1848\nParis, Michel Lévy frères, 1863–1864\n\nDossier de transcription et de collation des textes publics\nTravail à relire. Les variantes relevées automatiquement ne sont pas\nexhaustives. Les liens des notes des deux derniers tomes restent à établir.\n\nLe fichier discours.tsv repère les 199 discours, y compris le second CIII\nintitulé CIII bis dans la table du tome III. Il donne les lignes de la\ntranscription pour les trois premiers tomes et les pages imprimées pour les\ndeux derniers. Le fichier séances.tsv repère des séances complémentaires.\nLeur nombre ne s'ajoute pas à celui des discours.\n\nLes fichiers T1 à T5 contiennent chacun un fichier sections.json, avec une\nentrée par discours et des blocs dans l'ordre de lecture. Le tome I commence\npar l'introduction Trois générations et ses trois parties. Les quatre entrées\npréliminaires sont distinguées des discours. Les diverses lectures des dates\nsont conservées dans les champs source_session, source_text, table_entry et\ndate_variants lorsqu'ils s'appliquent. Au tome II, les deux dates imprimées\n1895 sont ramenées à 1835 d'après la table et la succession des séances.\nAu discours LXVIII, le jour diffère entre le texte et la table. Au discours\nLII, le mois porté en tête du texte est retenu. Les groupements du fichier\nT2/groups.json proviennent de la table des matières.\n\nNotes et tableaux\nDans les tomes I à III, ⟦n⟧ renvoie au numéro correspondant dans notes.json\ndu même tome. Le champ source_fragment conserve, lorsqu'il existe, une copie\nde la structure du paragraphe, avec sa typographie originale. Dans les tomes\nIV et V, les notes repérées sont isolées par page. Revoir la place des appels\net les lectures des noms. Les tableaux sont transcrits en rangées de cellules.\nLes totaux publiés n'ont pas été recalculés. Les discordances de chiffres\nsignalées dans sources/transcriptions/LIRE.txt demandent un contrôle sur\nl'exemplaire. Vérifier aussi les listes de dépenses et les résultats de vote.\n\nVérification de la transcription\nChaque page des tomes IV et V est rapprochée de deux lectures supplémentaires\nfaites sur des exemplaires distincts avec le modèle français tessdata_best.\nLes témoins sont dans sources/lectures. Le champ leaf désigne la vue du PDF,\ncomptée à partir de un. Les coordonnées des mots dans layout se rapportent\nà des images de 1 850 pixels de large. Les sources sont indiquées par les\nidentifiants Internet Archive et les adresses de Project Gutenberg figurant\ndans sources/transcriptions/catalogue.json. Les textes et les relevés\nd'origine sont conservés à part pour faciliter les comparaisons.\n\nLe fichier pages.json donne le corps de chaque page, les éléments écartés\nen tête et au pied, et une empreinte du texte de travail. Les tableaux et\nles pages déjà transcrites à vue sont préservés. Le passage absent des vues\nde Toronto, p. 292 et 293 du tome IV, est rétabli à partir des deux autres\nexemplaires. Le fichier joins.json indique si la première partie de la page\na été rattachée au paragraphe précédent. Ces coupes restent à relire.\nLe fichier sittings.json donne les dates des séances complémentaires.\n\nContrôle des variantes\nDans changes.json chaque groupe contient la position, la forme initiale,\nla proposition retenue, le nombre d'exemplaires concordants, le nombre\nde nouvelles lectures concordantes et le total des lectures concordantes.\nLes positions partent de un, après traitement des césures, avant correction.\nLes retouches ponctuelles figurent dans manual.json. Les normalisations\nrécurrentes des noms des orateurs appellent une vérification sur les images.\nLe fichier variantes.tsv recense les mots et les chiffres en désaccord.\nLes termes signalés peuvent être justes. Les autres mots ne sont pas\nnécessairement exempts d'erreurs. Le fichier pages-a-controler.tsv repère\nnotamment les tableaux et les votes, les caractères douteux et certaines\nformes de noms propres. Ces listes guident la collation du texte.\n\nPour vérifier les fichiers, exécuter sha256sum -c SHA256SUMS dans le dossier\ncontenant ce document.\n".encode())
+          
+          members=sorted(q for q in out.rglob('*') if q.is_file())
+          assert not any(q.suffix.lower() in ['.epub','.pdf','.png','.jpg'] for q in members)
+          writebytes('SHA256SUMS',''.join(h(q.read_bytes())+'  '+q.relative_to(out).as_posix()+'\n' for q in members).encode())
+          checks=(out/'SHA256SUMS').read_text().splitlines()
+          assert len(members)==len(checks)
+          for row in checks:
+              dig,name=row.split('  ',1)
+              assert dig==h((out/name).read_bytes())
+          for f in out.rglob('*.json'):json.loads(f.read_text())
+          print('DONE',len(members),'verified files, manifest',h((out/'SHA256SUMS').read_bytes()))
           PY
+      - name: Save source collation and review records
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Guizot-public-texts-I-V
+          path: collation
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 9
