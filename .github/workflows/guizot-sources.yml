@@ -1,4 +1,4 @@
-name: Guizot · review printed statistical tables
+name: Guizot · compare session dates and rotated type
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
@@ -90,26 +90,30 @@ jobs:
                   W['flat']=plain(W[key])
               return pages,d['source']
           def match_pages(reference,pages,k,v):
-              # Locate the same print setting by sampling rare overlapping character sequences.
-              # Repeated phrases may not vote more than once per printed page.
-              ix={}
-              for n,W in pages.items():
-                  txt=W['flat']
-                  for j in range(0,len(txt)-8,3):
-                      s=txt[j:j+9]
-                      val=ix.setdefault(s,n)
-                      if val!=n:ix[s]=0
-              answer={}
+              # Match by content in strictly increasing scan order. Unmatched leaves
+              # remain absent. A second exposure of one leaf cannot fill a missing one.
+              candidates=[]
               for p,t in reference.items():
-                  score=Counter(ix.get(t[j:j+9],0) for j in range(0,len(t)-8,4))
-                  score.pop(0,None)
-                  ns=[a for a,b in score.most_common(3)]
-                  ns.extend([p+offsets(v,k)+d for d in (-1,0,1)])
-                  candidates=[(fuzz.ratio(t,pages[n]['flat']),n) for n in set(ns) if n in pages]
-                  if candidates:
-                      ratio,n=max(candidates,key=lambda z:(z[0],-abs(z[1]-p-offsets(v,k))))
-                      if ratio>=47 and len(t)>=50:answer[p]=(n,round(ratio,1))
-              return answer
+                  if v==5 and p==259:
+                      candidates.append((p,[0,270,276][k],0.))
+                      continue
+                  if len(t)<50:continue
+                  for n in range(p+8,p+36):
+                      if n not in pages:continue
+                      ratio=fuzz.ratio(t,pages[n]['flat'],score_cutoff=61.)
+                      if ratio>=61:candidates.append((p,n,round(ratio,2)))
+              values=[];previous=[]
+              for i,(p,n,ratio) in enumerate(candidates):
+                  score,j=max([(values[t],t) for t in range(i) if candidates[t][0]<p and candidates[t][1]<n],default=(0,-1))
+                  values.append(score+1000+ratio)
+                  previous.append(j)
+              at=max(range(len(values)),key=values.__getitem__)
+              out={}
+              while at>=0:
+                  p,n,r=candidates[at]
+                  out[p]=(n,r)
+                  at=previous[at]
+              return dict(sorted(out.items()))
           def group_offsets(alignment):
               runs=[]
               for p,(n,score) in sorted(alignment.items()):
@@ -168,7 +172,7 @@ jobs:
           130|64|D|1er mars 1843|Discussion d’un crédit supplémentaire de fonds secrets demandé pour l’exercice de 1843
           131|89|P|21 mars 1843|Discussion des fonds secrets à la Chambre des pairs. Affaire du droit de visite. — Politique générale
           132|107|P|5 mai 1843|Discussion du projet de loi relatif aux crédits supplémentaires et extraordinaires demandés pour les exercices 1842 et 1843
-          133|119|D|10 juin 1843|Discussion du projet de loi relatif à un crédit extraordinaire et spécial demandé pour les établissements français dans l’Océanie
+          133|112|D|10 juin 1843|Discussion du projet de loi relatif à un crédit extraordinaire et spécial demandé pour les établissements français dans l’Océanie
           134|141|D|14 juin 1843|Discussion du budget des affaires étrangères pour l’exercice 1844. Relations commerciales de la France avec l’Espagne
           135|147|D|1er juillet 1843|Discussion sur l’emprunt grec et les obligations financières de la France envers la Grèce
           136|155|P|8 janvier 1844|Débat élevé dans la discussion de l’Adresse, à l’occasion des manifestations légitimistes à Belgrave-Square, pendant le séjour de M. le duc de Bordeaux à Londres
@@ -234,35 +238,31 @@ jobs:
           196|605|D|5 février 1848|Discussion de l’Adresse à la Chambre des députés. — Affaires d’Algérie et d’Abd-el-Kader prisonnier. — Affaires de Portugal
           197|616|D|12 février 1848|Discussion de l’Adresse à la Chambre des députés
           198|624|D|23 février 1848|Chambre des députés"""
-          for v in (4,5):
-              sets=[readSource(k)[0] for k in catalogue[str(v)]]
-              for k,S in enumerate(sets):
-                  if v==4:
-                      for n in range(107,114):
-                          log('INTRO',v,k,n,compact(S[n+offsets(v,min(k,1))]['tess'])[:210])
-                      for n in (45,115,116,117,119,120,129,130,365,366):
-                          idx=n+[10,11,11 if n<146 else 19][k]
-                          log('LAYER',v,n,k,compact(S[idx]['tess'])[:270])
-                  else:
-                      for n in (253,254,259,274,275,604):
-                          idx=n+[10,11 if n<286 else 9,17 if n<=378 else 27][k]
-                          log('LAYER',v,n,k,compact(S[idx]['tess'])[:300])
-              picks=([45,109,116,117,119,120,129,365,366] if v==4 else [253,254,259,604])
-              k=catalogue[str(v)][0]
-              def show_pdf(k,v,picks):
-                  import pymupdf
-                  import base64
-                  md=ia(k);file=next(z for z in md['files'] if z['name']==k+'.pdf')
-                  data=dl(k,file,timeout=75)
-                  with pymupdf.open(stream=data,filetype='pdf') as d:
-                      for n in picks:
-                          page=d[toronto(v,n)-1]
-                          w=1430 if n in (116,259) else 1050
-                          scale=w/page.rect.width
-                          m=pymupdf.Matrix(scale,scale)
-                          if n==259:m.prerotate(180)
-                          pix=page.get_pixmap(matrix=m,colorspace=pymupdf.csGRAY)
-                          b=base64.b64encode(pix.tobytes('jpeg',jpg_quality=77)).decode()
-                          for i in range(0,len(b),5000):log('FOLIO',v,n,i,b[i:i+5000])
-              show_pdf(k,v,picks)
+          import pymupdf,base64
+          def render(k,v,refs):
+              md=ia(k)
+              data=dl(k,next(z for z in md['files'] if z['name']==k+'.pdf'),timeout=100)
+              with pymupdf.open(stream=data,filetype='pdf') as d:
+                  for name,num,angle,sz in refs:
+                      page=d[num-1];zoom=sz/max(page.rect.width,100)
+                      pix=page.get_pixmap(matrix=pymupdf.Matrix(zoom,zoom).prerotate(angle),colorspace=pymupdf.csGRAY)
+                      b=base64.b64encode(pix.tobytes('jpeg',jpg_quality=81)).decode()
+                      for i in range(0,len(b),5000):log('FOLIO',v,name,i,b[i:i+5000])
+          refs=[(catalogue['5'][1],5,[(259,270,90,1580),(272,283,0,940)]),(catalogue['4'][1],4,[(p,p+11,0,1250 if p!=116 else 1420) for p in (45,116,117,119,129,292,293,294)])]
+          with futures.ThreadPoolExecutor(max_workers=2) as pool:
+              jobs=[pool.submit(render,*ref) for ref in refs]
+              for v in (4,5):
+                  sets=[readSource(k)[0] for k in catalogue[str(v)]]
+                  alignments=align(v,sets)
+                  entries=titles(v,sets,alignments)
+                  for e in entries:
+                      p=e['printed_page']
+                      for k,mm in enumerate(alignments):
+                          if p not in mm:continue
+                          raw=compact(sets[k][mm[p][0]]['tess'])
+                          g=re.search(r'S[ée]anc.{1,74}',raw,re.I)
+                          if g:
+                              log('DA',v,e['entry'],k,g.group()[:50])
+                          else:log('DA',v,e['entry'],k,raw[:250])
+              for job in jobs:job.result()
           PY
