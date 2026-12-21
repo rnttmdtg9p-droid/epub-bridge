@@ -1,21 +1,383 @@
-name: Guizot · collate five volumes and verify tables
+name: Guizot · public transcripts and source verification
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
     paths: ['.github/workflows/guizot-sources.yml']
-permissions:
-  actions: read
+# Public sources only. The last verified archive is attached to run 50903308152.
+# To regenerate after expiry, an authorized maintainer can update this workflow
+# on the named branch with a commit whose subject starts "Rebuild public Guizot sources".
+# A rebuild obtains new source data and does not depend on earlier job artifacts.
+# No schedules, repository checkout, write permissions or personal credentials.
+permissions: {}
 jobs:
-  public-text:
-    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
+  readback:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1 && !startsWith(github.event.head_commit.message, 'Rebuild public Guizot sources')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      actions: read
+    steps:
+      - name: Read back the existing public source archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50903308152'
+          pattern: Guizot-Histoire-parlementaire-I-V-sources
+          merge-multiple: true
+          digest-mismatch: error
+          skip-decompress: true
+          path: downloaded
+      - name: Check the exact retained archive, all files and speech locations
+        run: |
+          python3 -u - <<'PY'
+          import zipfile,hashlib,io,csv,json,pathlib
+          files=[f for f in pathlib.Path('downloaded').rglob('*') if f.is_file()]
+          assert len(files)==1,files
+          b=files[0].read_bytes()
+          h=lambda z:hashlib.sha256(z).hexdigest()
+          assert len(b)==4757246 and h(b)=='13fdc3b09055de4592ce2bee36f6967286dd68d7f34f37f77ef883e824ebc418'
+          z=zipfile.ZipFile(io.BytesIO(b))
+          assert z.testzip() is None
+          assert len(z.namelist())==len(set(z.namelist()))
+          assert h(z.read('SHA256SUMS'))=='1dac09bf88255be9df9b60b342ba515247254734f84dc96d76d137181cfbbb67'
+          mm=z.read('SHA256SUMS').decode().splitlines()
+          assert len(mm)==26
+          members={'SHA256SUMS'}
+          for line in mm:
+              chk,f=line.split('  ',1)
+              assert h(z.read(f))==chk
+              assert f.endswith(('.json','.jsonl','.txt','.tsv')) and '..' not in f and not f.startswith('/')
+              members.add(f)
+          assert {f for f in z.namelist() if not f.endswith('/')}==members
+          counts=[]
+          for v in range(1,6):
+              sec=json.loads(z.read(f'T{v}/sections.json'))
+              counts.append(len(sec))
+              if v<4:
+                  text=z.read(f'T{v}/transcription.txt').decode().splitlines()
+                  assert all(text[item['line']-1]==item['source_label'] for item in sec)
+              else:
+                  vv=[json.loads(t) for t in z.read(f'T{v}/witnesses.jsonl').decode().splitlines()]
+                  pages=[json.loads(t) for t in z.read(f'T{v}/pages.jsonl').decode().splitlines()]
+                  assert all(item['page']==n and len({c['copy'] for c in item['readings']})>=2 for n,item in enumerate(vv,1))
+                  assert len(vv)==len(pages)==(596 if v==4 else 631)
+                  assert all(t['printed_page']==t['detected'] and pages[t['printed_page']-1]['section']==t['number'] for t in sec)
+                  print('SCORE',v,len(vv),'pages checked against at least two digitizations')
+          assert counts==[44,34,48,37,36]
+          print('RESULT',len(mm),'files matched their checksums and',sum(counts),'entries matched their positions')
+          print('DONE',len(b),'bytes, verified archive SHA-256',h(b))
+          PY
+  early:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1 && startsWith(github.event.head_commit.message, 'Rebuild public Guizot sources')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Index public transcriptions against the printed sequence
+        run: |
+          python3 -m pip -q install lxml
+          python3 -u - <<'PY'
+          import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
+          from pathlib import Path
+          from collections import Counter
+          import unicodedata as ud, os, sys
+          def get(uri,timeout=32,tries=2):
+              for t in range(tries):
+                  try:
+                      request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book research, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
+                      with url.urlopen(request,timeout=timeout) as response:
+                          b=response.read()
+                          if len(b)<10:raise ValueError('No useful body')
+                          return b
+                  except Exception as e:
+                      if t+1>=tries or getattr(e,'code',0) in (401,403,404):raise
+                      time.sleep(1+t*2)
+          def ia(id_):
+              return json.loads(get('https://archive.org/metadata/'+id_))
+          def dl(id_,file_,timeout=55,tries=2):
+              name=file_['name']
+              data=get(f'https://archive.org/download/{id_}/'+param.quote(name),timeout,tries)
+              if file_.get('size'):assert len(data)==int(file_['size'])
+              if file_.get('sha1'):assert hashlib.sha1(data).hexdigest()==file_['sha1']
+              return data
+          def compact(s):
+              return ' '.join(s.split())
+          def plain(s):
+              return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def log(*args):print(*args,flush=True)
+          def roman(x):
+              r=''
+              for n,c in [(100,'C'),(90,'XC'),(50,'L'),(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:
+                  r+=c*(x//n)
+                  x%=n
+              return r
+          
+          from lxml import html as treehtml
+          import csv
+          out=Path('sources')
+          out.mkdir(exist_ok=True)
+          def write(path,data):
+              path=out/path
+              path.parent.mkdir(parents=True,exist_ok=True)
+              path.write_bytes(data if isinstance(data,bytes) else data.encode("utf8"))
+          def report(name,data):write(name,json.dumps(data,ensure_ascii=False,indent=1)+'\n')
+          def pg_extract(v,n):
+              uri=f'https://www.gutenberg.org/cache/epub/{n}/pg{n}-images.html'
+              b=get(uri,tries=3)
+              root=treehtml.fromstring(b.decode('utf-8-sig'))
+              for a in root.xpath('//style|//script|//*[@id="pg-header" or @id="pg-footer"]'):a.drop_tree()
+              labels=[roman(i) for i in range((1,45,79)[v-1],(45,79,126)[v-1])]
+              if v==3:labels.insert(labels.index('CIV'),'CIII bis')
+              normalize=lambda s:re.sub(r'[\s.]+','',re.sub(r'\(\s*p\.\s*[0-9]+\s*\)','',s)).upper()
+              rawlabels=[normalize(k.replace(" bis","")) for k in labels]
+              heads=[];rows=[];points=[]
+              for e in root.xpath('//body//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::pre or self::p or self::tr or self::li]'):
+                  if any(a.tag in ('pre','p','tr','li') for a in e.iterancestors()):continue
+                  for br in e.xpath(".//br"):br.tail=' '+(br.tail or '')
+                  s=compact(e.text_content()) if e.tag!='tr' else ' | '.join(compact(i.text_content()) for i in e.xpath('./th|./td'))
+                  if not s:continue
+                  if e.tag.startswith('h') and normalize(s) in rawlabels:heads.append((len(rows),normalize(s)))
+                  rows.append(s)
+              seq=[h for i,h in heads]
+              start=next((i for i,t in enumerate(seq) if seq[i:i+len(labels)]==rawlabels),None)
+              log('SRC','Vol',v,'lines',len(rows),'possible headings',len(seq),'match',start)
+              if start is None:log("ERR",v,seq,[compact(z.text_content())[:45] for z in root.xpath("//h2|//h3")][:64])
+              assert start is not None
+              for j,(k,label) in enumerate(heads[start:start+len(labels)]):
+                  assert rawlabels[j]==label
+                  points.append({'number':labels[j],'source_label':rows[k],'line':k+1})
+              assert len(rows)>800
+              write(f'T{v}/transcription.txt','\n'.join(rows)+'\n')
+              report(f'T{v}/sections.json',points)
+              return dict(volume=v,source=uri,sha256=digest(b),sections=len(points),lines=len(rows),note='Original heading numbers retained. For tome III the second CIII corresponds to CIII bis in the printed contents.' if v==3 else 'Source text with title matter and table of contents.')
+          records=[pg_extract(i,n) for i,n in enumerate((27905,28937,43308),1)]
+          assert [r['sections'] for r in records]==[44,34,48]
+          report('catalogue.json',records)
+          write('LIRE.txt','''François Guizot, Histoire parlementaire de France, tomes I–III
+          Recueil complet des discours prononcés dans les Chambres de 1819 à 1848.
+          
+          Sources et repères de lecture, en UTF-8. Chaque repère renvoie à la ligne
+          du titre dans le texte du tome correspondant, à partir de 1. La seconde
+          rubrique CIII du tome III porte le numéro CIII bis dans la table d'origine.
+          Les tables, variantes, notes et mentions liminaires sont conservées pour
+          la vérification. Les titres restent ceux du texte source. Les chiffres
+          de contrôle du catalogue portent sur les fichiers HTML d'origine.
+          
+          Textes préparés par les équipes de transcription des éditions numériques
+          27905, 28937 et 43308 du Projet Gutenberg, d'après les exemplaires numérisés
+          par la Bibliothèque nationale de France. Pour les crédits de chaque volume,
+          voir la notice et le fichier d'origine dont le catalogue donne l'adresse.
+          ''')
+          write('SHA256SUMS',''.join(digest(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in sorted(out.rglob('*')) if p.is_file()))
+          log('DONE',sum(r['sections'] for r in records),'entries')
+          PY
+      - name: Retain public transcripts and source checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Guizot-I-III-textes-et-reperes
+          path: sources
+          if-no-files-found: error
+          retention-days: 60
+          compression-level: 9
+  later:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1 && startsWith(github.event.head_commit.message, 'Rebuild public Guizot sources')
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - tome: 4
+            id: histoireparlemen03guizuoft
+          - tome: 4
+            id: histoireparleme04fragoog
+          - tome: 4
+            id: histoireparleme04guizgoog
+          - tome: 5
+            id: histoireparlemen05guizuoft
+          - tome: 5
+            id: histoireparleme01fragoog
+          - tome: 5
+            id: histoireparleme00guizgoog
+    env:
+      COPY_ID: ${{ matrix.id }}
+      TOME: ${{ matrix.tome }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    steps:
+      - name: Extract the public text layers and read the printed pages
+        run: |
+          python3 -m pip -q install --only-binary=:all: lxml pymupdf pillow tesserocr
+          python3 -u - <<'PY'
+          import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
+          from pathlib import Path
+          from collections import Counter
+          import unicodedata as ud, os, sys
+          def get(uri,timeout=32,tries=2):
+              for t in range(tries):
+                  try:
+                      request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book research, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
+                      with url.urlopen(request,timeout=timeout) as response:
+                          b=response.read()
+                          if len(b)<10:raise ValueError('No useful body')
+                          return b
+                  except Exception as e:
+                      if t+1>=tries or getattr(e,'code',0) in (401,403,404):raise
+                      time.sleep(1+t*2)
+          def ia(id_):
+              return json.loads(get('https://archive.org/metadata/'+id_))
+          def dl(id_,file_,timeout=55,tries=2):
+              name=file_['name']
+              data=get(f'https://archive.org/download/{id_}/'+param.quote(name),timeout,tries)
+              if file_.get('size'):assert len(data)==int(file_['size'])
+              if file_.get('sha1'):assert hashlib.sha1(data).hexdigest()==file_['sha1']
+              return data
+          def compact(s):
+              return ' '.join(s.split())
+          def plain(s):
+              return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def log(*args):print(*args,flush=True)
+          def roman(x):
+              r=''
+              for n,c in [(100,'C'),(90,'XC'),(50,'L'),(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:
+                  r+=c*(x//n)
+                  x%=n
+              return r
+          from lxml import etree,html as ht
+          import math,statistics,io,collections,difflib,re
+          def extract_dj(b):
+              raw=etree.fromstring(b,parser=etree.XMLParser(no_network=True,resolve_entities=False,load_dtd=False,recover=False,huge_tree=True))
+              pages=[]
+              for page in raw.xpath("//OBJECT"):
+                  paras=[]
+                  for par in page.iter('PARAGRAPH'):
+                      lines=[compact(" ".join(w.text or '' for w in line.iter("WORD"))) for line in par.iter("LINE")]
+                      if any(lines):paras.append('\n'.join(lines))
+                  pages.append('\n\n'.join(paras))
+              return pages
+          def anchor(a,b,w=11):
+              if not a or not b:return 0.
+              sa=set(a[i:i+w] for i in range(0,len(a)-w+1,2))
+              sb=set(b[i:i+w] for i in range(len(b)-w+1))
+              return len(sa&sb)/max(1,len(sa))
+          def get_xml(k):
+              info=ia(k)
+              fs=[z for z in info['files'] if not z.get('private') and z['name'].endswith('_djvu.xml')]
+              if not fs:raise ValueError('No indexed text layer')
+              b=dl(k,fs[0],timeout=65,tries=3)
+              return extract_dj(b),dict(identifier=k,name=fs[0]['name'],sha256=digest(b))
+          def reference_num(v,p):
+              if v==4 and 292<=p<=293:return None
+              return p+10-(2 if v==4 and 294<=p<=321 else 0)
+          def info_pg(k,pages):
+              a=next(((i+1,x) for i,p in enumerate(pages[:45]) if len(x:=plain(p))>830),(0,''))
+              return [k,len(pages),a[0],a[1][:75],[(i+1,compact(p)[:35])for i,p in enumerate(pages[:28]) if 'discussion' in plain(p)[:170]],compact(pages[307])[:60] if len(pages)>308 else '']
+          import os, multiprocessing as mp, time
+          os.environ['OMP_THREAD_LIMIT']='1'
+          os.environ['OPENBLAS_NUM_THREADS']='1'
+          import pymupdf as pdf
+          from PIL import Image, ImageOps
+          import tesserocr
+          def start(path,width,lang):
+              global book,api,px
+              book=pdf.open(path)
+              api=tesserocr.PyTessBaseAPI(path='./',lang=lang,psm=tesserocr.PSM.AUTO, oem=tesserocr.OEM.LSTM_ONLY)
+              api.SetVariable('preserve_interword_spaces','0')
+              px=width
+          def scan(index):
+              t=time.monotonic()
+              p=book[index-1]
+              scale=px/p.rect.width
+              im=p.get_pixmap(matrix=pdf.Matrix(scale,scale),colorspace=pdf.csGRAY,alpha=False)
+              frame=Image.frombytes('L',(im.width,im.height),im.samples)
+              frame=ImageOps.autocontrast(frame,cutoff=(0.4,0.3))
+              api.SetImage(frame)
+              api.SetSourceResolution(300)
+              txt=api.GetUTF8Text().strip()
+              confidence=api.MeanTextConf()
+              api.Clear()
+              return index,(txt,confidence,round(time.monotonic()-t,2))
+          def scan_set(k,candidates,width=1420,model='fast',workers=4):
+              d=ia(k)
+              f=next(x for x in d['files'] if x['name']==k+'.pdf' and not x.get('private'))
+              b=dl(k,f,timeout=110,tries=3)
+              assert b.startswith(b'%PDF')
+              path=k+'.pdf'
+              Path(path).write_bytes(b)
+              del b
+              with pdf.open(path) as doc:
+                  count=len(doc)
+              candidates=sorted(set(i for i in candidates if 1<=i<=count))
+              log('SRC',k,count,'leaf count, scheduled',len(candidates))
+              with mp.get_context('fork').Pool(min(len(candidates),workers),initializer=start,initargs=(path,width,model)) as pool:
+                  data={}
+                  for i,res in pool.imap_unordered(scan,candidates):
+                      data[i]=res
+                      if len(data)%100==0:log('SCORE',k,len(data),sum(z[1] for z in data.values())//len(data))
+              Path(path).unlink()
+              return dict(sorted(data.items()))
+          def french(mode='fast'):
+              b=get(f'https://raw.githubusercontent.com/tesseract-ocr/tessdata_{mode}/main/fra.traineddata',timeout=65,tries=3)
+              assert len(b)>900000
+              Path(mode+'.traineddata').write_bytes(b)
+              log('SRC',mode,'French model SHA-256',digest(b))
+          catalogue={"4":["histoireparlemen03guizuoft","histoireparleme04fragoog","histoireparleme04guizgoog"],"5":["histoireparlemen05guizuoft","histoireparleme01fragoog","histoireparleme00guizgoog"]}
+          out=Path('witness')
+          out.mkdir(exist_ok=True)
+          k=os.environ['COPY_ID']
+          v=int(os.environ['TOME'])
+          assert k in catalogue[str(v)]
+          offsets={4:[10,11,11],5:[10,11,11]}
+          start_page=offsets[v][catalogue[str(v)].index(k)]+1
+          end_page=(596 if v==4 else 631)+start_page-1
+          full=range(start_page,end_page+(1 if k.endswith('uoft') else 25))
+          def baseline(k):
+              pages,meta=get_xml(k)
+              r={i:pages[i-1] for i in full if i<=len(pages)}
+              payload={'id':k,'volume':v,'layers':r,'source':meta}
+              (out/(k+'.json')).write_text(json.dumps(payload,ensure_ascii=False))
+              log('SRC',k,'xml',len(r),'leaves')
+              return payload
+          def recognize(k):
+              french('fast')
+              data=scan_set(k,full,1420,'fast',min(4,len(os.sched_getaffinity(0))))
+              log('SCORE',k,len(data),'OCR mean',round(statistics.mean(v[1] for v in data.values()),2))
+              return data
+          with futures.ThreadPoolExecutor(max_workers=1) as p:
+              fut=p.submit(baseline,k)
+              try:ocr=recognize(k)
+              except Exception as ex:
+                  log('ERR',k,'PDF',repr(ex)[:220])
+                  ocr={}
+              try:rec=fut.result()
+              except Exception as ex:
+                  log('ERR',k,'XML',repr(ex)[:220])
+                  rec={'id':k,'volume':v,'layers':{},'source':{'identifier':k}}
+          usable=max(len(ocr),len(rec['layers']))
+          assert usable>575
+          rec['ocr']=ocr
+          f=out/(k+'.json')
+          f.write_text(json.dumps(rec,ensure_ascii=False))
+          log('DONE',k,len(rec['layers']),len(ocr),f.stat().st_size,digest(f.read_bytes()))
+          PY
+      - name: Retain public transcripts and source checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: texte-${{ matrix.id }}
+          path: witness
+          if-no-files-found: error
+          retention-days: 4
+          compression-level: 9
+  collate:
+    needs: [early, later]
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1 && startsWith(github.event.head_commit.message, 'Rebuild public Guizot sources')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Verify text witnesses from the six public digitizations
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          github-token: ${{ github.token }}
-          run-id: '50900885470'
           pattern: texte-*
           merge-multiple: true
           digest-mismatch: error
@@ -23,8 +385,6 @@ jobs:
       - name: Verify the first three public transcriptions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          github-token: ${{ github.token }}
-          run-id: '50900497805'
           pattern: Guizot-I-III-*
           merge-multiple: true
           digest-mismatch: error
