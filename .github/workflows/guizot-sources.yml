@@ -1,54 +1,143 @@
-name: Guizot · cross-check tabular figures
+name: Guizot · collate five volumes and verify tables
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
     paths: ['.github/workflows/guizot-sources.yml']
-permissions: {}
+permissions:
+  actions: read
 jobs:
   public-text:
     if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
-      - name: Check difficult figures and personal names in a third impression
+      - name: Verify text witnesses from the six public digitizations
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50900885470'
+          pattern: texte-*
+          merge-multiple: true
+          digest-mismatch: error
+          path: incoming
+      - name: Verify the first three public transcriptions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50900497805'
+          pattern: Guizot-I-III-*
+          merge-multiple: true
+          digest-mismatch: error
+          path: earlier
+      - name: Match physical folios, compare texts and check speech labels
         run: |
-          python3 -m pip -q install --only-binary=:all: pymupdf
+          python3 -m pip -q install --only-binary=:all: rapidfuzz
           python3 -u - <<'PY'
-          import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
+          import json,statistics,hashlib,unicodedata as ud,re,itertools,math
           from pathlib import Path
-          from collections import Counter
-          import unicodedata as ud, os, sys
-          def get(uri,timeout=32,tries=2):
-              for t in range(tries):
-                  try:
-                      request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book research, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
-                      with url.urlopen(request,timeout=timeout) as response:
-                          b=response.read()
-                          if len(b)<10:raise ValueError('No useful body')
-                          return b
-                  except Exception as e:
-                      if t+1>=tries or getattr(e,'code',0) in (401,403,404):raise
-                      time.sleep(1+t*2)
-          def ia(id_):
-              return json.loads(get('https://archive.org/metadata/'+id_))
-          def dl(id_,file_,timeout=55,tries=2):
-              name=file_['name']
-              data=get(f'https://archive.org/download/{id_}/'+param.quote(name),timeout,tries)
-              if file_.get('size'):assert len(data)==int(file_['size'])
-              if file_.get('sha1'):assert hashlib.sha1(data).hexdigest()==file_['sha1']
-              return data
-          def compact(s):
-              return ' '.join(s.split())
-          def plain(s):
-              return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
-          def digest(b):return hashlib.sha256(b).hexdigest()
-          def log(*args):print(*args,flush=True)
-          def roman(x):
+          from collections import Counter,defaultdict
+          from rapidfuzz import fuzz
+          from rapidfuzz.distance import Levenshtein
+          def roman(n):
               r=''
-              for n,c in [(100,'C'),(90,'XC'),(50,'L'),(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:
-                  r+=c*(x//n)
-                  x%=n
+              for value,c in [(100,'C'),(90,'XC'),(50,'L'),(40,'XL'),(10,'X'),(9,'IX'),(5,'V'),(4,'IV'),(1,'I')]:
+                  r+=c*(n//value);n%=value
               return r
+          def plain(s):return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
+          def compact(s):return ' '.join(s.split())
+          def log(*a):print(*a,flush=True)
+          def toronto(v,p):
+              if v==4 and 292<=p<=293:return None
+              return p+10-(2 if v==4 and 294<=p<=321 else 0)
+          def main_leaves(v):
+              return range(1,597 if v==4 else 632)
+          def offsets(v,k):
+              return [10,11,19 if v==4 else 17][k]
+          def readSource(k):
+              d=json.loads(Path('incoming',k+'.json').read_text())
+              assert d['id']==k
+              layers={int(i):v for i,v in d['layers'].items()}
+              ocr={int(i):v for i,v in d.get('ocr',{}).items()}
+              pages={j:{'archive':layers.get(j,''),'tess':ocr.get(j,[''])[0],'conf':ocr.get(j,['',0])[1]} for j in sorted(set(layers)|set(ocr))}
+              for p,W in pages.items():
+                  key='tess' if W['conf']>=50 and len(W['tess'])>=len(W['archive'])*.55 else 'archive'
+                  W['flat']=plain(W[key])
+              return pages,d['source']
+          def match_pages(reference,pages,k,v):
+              # Match by content in strictly increasing scan order. Unmatched leaves
+              # remain absent. A second exposure of one leaf cannot fill a missing one.
+              candidates=[]
+              for p,t in reference.items():
+                  if v==5 and p==259:
+                      candidates.append((p,[0,270,276][k],0.))
+                      continue
+                  if len(t)<50:continue
+                  for n in range(p+8,p+36):
+                      if n not in pages:continue
+                      ratio=fuzz.ratio(t,pages[n]['flat'],score_cutoff=61.)
+                      if ratio>=61:candidates.append((p,n,round(ratio,2)))
+              values=[];previous=[]
+              for i,(p,n,ratio) in enumerate(candidates):
+                  score,j=max([(values[t],t) for t in range(i) if candidates[t][0]<p and candidates[t][1]<n],default=(0,-1))
+                  values.append(score+1000+ratio)
+                  previous.append(j)
+              at=max(range(len(values)),key=values.__getitem__)
+              out={}
+              while at>=0:
+                  p,n,r=candidates[at]
+                  out[p]=(n,r)
+                  at=previous[at]
+              return dict(sorted(out.items()))
+          def group_offsets(alignment):
+              runs=[]
+              for p,(n,score) in sorted(alignment.items()):
+                  if not runs or runs[-1][2]!=n-p:runs.append([p,p,n-p])
+                  else:runs[-1][1]=p
+              return runs
+          def reference(v,sets):
+              raw=sets[0]
+              ref={}
+              for p in main_leaves(v):
+                  n=toronto(v,p)
+                  if n is None:ref[p]=sets[1][p+11]['flat']
+                  else:ref[p]=raw[n]['flat']
+              return ref
+          def align(v,sets):
+              ref=reference(v,sets)
+              alignments=[{p:(toronto(v,p),100) for p in main_leaves(v) if toronto(v,p)}]
+              for k in (1,2):
+                  found=match_pages(ref,sets[k],k,v)
+                  log("RESULT","alignment",v,k,len(found),'offsets',group_offsets(found)[:44],'unmatched',sorted(set(ref)-found.keys())[:40])
+                  alignments.append(found)
+              return alignments
+          def titles(v,sets,alignments):
+              data=[]
+              for l in indextext.splitlines():
+                  if not l.strip():continue
+                  num,leaf,c,dat,name=l.split('|')
+                  num=int(num);leaf=int(leaf)
+                  if (num<163)!=(v==4):continue
+                  numR=roman(num);r=numR.lower();name0=plain(name);date0=plain(dat)
+                  def score(p):
+                      scores=[]
+                      for S,ai in zip(sets,alignments):
+                          if p not in ai:continue
+                          w=S[ai[p][0]]
+                          for loc in ('tess','archive'):
+                              s=plain(w[loc][:610])
+                              if not s:continue
+                              # The short title, sitting date and Roman number are independent signals.
+                              numeral=max([0]+[fuzz.ratio(r,plain(x.strip(' .-'))) for x in w[loc].splitlines()[:10] if len(x.strip())<=len(r)+5])
+                              if re.search(r+'(?![ivxl])',s[:66]):numeral=100
+                              a=fuzz.partial_ratio(name0,s[:len(name0)+140])
+                              b=fuzz.partial_ratio(date0,s[:len(name0)+205])
+                              scores.append((.44*numeral+.35*a+.21*b,round(numeral),round(a),round(b)))
+                      return max(scores,default=(0,0,0,0))
+                  opts=[(score(p),p) for p in range(leaf-5,leaf+6) if p in main_leaves(v)]
+                  (best,r1,r2,r3),at=max(opts,key=lambda pair:pair[0][0]-(0 if pair[1]==leaf else 6))
+                  if at!=leaf or best<77:log("CHECK",v,num,leaf,at,round(best),r1,r2,r3)
+                  data.append(dict(number=numR,entry=num,printed_page=leaf,title=name,date=dat,chamber='Chambre des pairs' if c=='P' else 'Chambre des députés',detected=at,similarity=round(best,1)))
+              return data
           catalogue={"4":["histoireparlemen03guizuoft","histoireparleme04fragoog","histoireparleme04guizgoog"],"5":["histoireparlemen05guizuoft","histoireparleme01fragoog","histoireparleme00guizgoog"]}
           indextext="""126|1|P|21 janvier 1843|Discussion de l’Adresse à la Chambre des pairs. Affaires étrangères
           127|16|P|23 janvier 1843|Discussion de l’Adresse à la Chambre des pairs. Droit de visite
@@ -123,18 +212,342 @@ jobs:
           196|605|D|5 février 1848|Discussion de l’Adresse à la Chambre des députés. — Affaires d’Algérie et d’Abd-el-Kader prisonnier. — Affaires de Portugal
           197|616|D|12 février 1848|Discussion de l’Adresse à la Chambre des députés
           198|624|D|23 février 1848|Chambre des députés"""
-          import pymupdf,base64
-          def render(k,v,refs):
-              md=ia(k)
-              data=dl(k,next(z for z in md['files'] if z['name']==k+'.pdf'),timeout=100)
-              with pymupdf.open(stream=data,filetype='pdf') as d:
-                  for name,num,angle,sz in refs:
-                      page=d[num-1];zoom=sz/max(page.rect.width,100)
-                      pix=page.get_pixmap(matrix=pymupdf.Matrix(zoom,zoom).prerotate(angle),colorspace=pymupdf.csGRAY)
-                      b=base64.b64encode(pix.tobytes('jpeg',jpg_quality=81)).decode()
-                      for i in range(0,len(b),5000):log('FOLIO',v,name,i,b[i:i+5000])
-          refs=[(catalogue["5"][2],5,[(259,276,90,1520),(95,112,0,880),(272,289,0,900)]),(catalogue["4"][2],4,[(116,127,0,1550),(119,130,0,1290),(117,128,0,1150),(45,56,0,1190)])]
-          with futures.ThreadPoolExecutor(max_workers=2) as pool:
-              jobs=[pool.submit(render,*ref) for ref in refs]
-              for job in jobs:job.result()
+          transcribed={
+           "4-45": "sous les yeux de la Chambre, de préférence aux assertions de l’honorable voyageur. (Hilarité générale et prolongée.)\n\nVoici les états qui résultent de nos renseignements ; voici l’état des populations syriennes :\n\nPOPULATION SYRIENNE PAR CULTES.\n(Extrait d’un Mémoire de M. le baron de Bois-le-Comte, 1833.)\n\nMAHOMÉTANS.\nSecte d’Omar\t850,000\nSecte d’Ali (Mutualis)\t5,000\nNomades professant un mahométisme mêlé de religion naturelle\t150,000\nTotal\t1,000,000\n\nCHRÉTIENS.\nCatholiques\tLatins, Grecs, Arméniens et Syriaques\t60,000\nCatholiques\tMaronites\t150,000\nCatholiques\tTotal\t210,000\nSchismatiques\tGrecs\t20,000\nSchismatiques\tArméniens\t5,000\nSchismatiques\tSyriaques\t6,000\nSchismatiques\tAbyssins\t10\nSchismatiques\tCoptes\t10\nSchismatiques\tTotal\t31,020\n\nJUIFS.\nJuifs\t40,000\nSamaritains\t170\nTotal\t40,170\n\nRELIGIONS CACHÉES.\nDruses\t65,000\nAnsariès\t140,000\nCadmoudistes\t30,000\nIsmaéliens ou Assassins\t5,000\nYézides\t5,000\nTotal\t245,000\n\nTotal\t1,500,000\n\nÉvaluation du colonel Campbell, consul général d’Angleterre en Égypte.\n(Rapport de M. Bowring.)\n997,000\tmusulmans.\n22,000\tansariès (Bédouins).\n17,000\tmutualis.\n48,000\tdruses.\n260,000\tcatholiques et maronites.\n345,000\tmembres de l’Église grecque.\n175,000\tjuifs.\n1,864,000\tTotal",
+           "4-116": "des documents officiels fournis par le ministère du commerce :\n\nPÊCHE DE LA BALEINE DE 1839 À 1842.\nAU DÉPART.\n\nAnnées\tNavires\tTonnage\tÉquipages\tPrimes payées au départ\tNavires\tTonnage\tÉquipages\tPrimes payées au retour\tTotal des primes payées tant au départ qu’au retour\n1839\t30\t13.450\t1.006\t548.685\t31\t13.709\t1084\t417.317\t966.002\n1840\t14\t6.096\t452\t223.077\t29\t12.584\t1012\t400.446\t623.523\n1841\t26\t11.585\t858\t398.012\t27\t12.209\t895\t326.250\t724.262\n1842\t13\t4.920\t432\t196.784\t12\t5.285\t386\t135.956\t332.742\nTotal\t83\t36.051\t2.748\t1.366.558\t99\t43.787\t3377\t1.279.969\t2.646.529\n\nPÊCHE DE LA BALEINE DE 1839 À 1842.\nAU RETOUR.\nPRODUITS RAPPORTÉS.\n\nQuantités, huiles\tQuantités, fanons\tValeurs, huiles\tValeurs, fanons\tTotal des valeurs\n6.463.673 kil.\t202.311 kil.\t4.524.590 fr.\t607.023 fr.\t5.131.613\n6.064.260\t202.435\t4.245.010\t607.305\t4.852.315\n6.692.876\t123.835\t4.685.030\t371.505\t5.056.535\n2.897.837\t98.645\t2.028.460\t404.444\t2.432.904\n22.118.646\t627.256\t15.483.090\t1.990.277\t17.473.367",
+           "4-117": "COMPARAISON DE LA VALEUR DES PRIMES PAYÉES ET DES PRODUITS RAPPORTÉS.\n\nAnnée\tPrimes\tProduits\tExcédant de la valeur des produits rapportés sur la valeur des primes payées\n1839\t966.002 fr.\t5.131.613 fr.\t4.165.611 fr.\n1840\t623.523\t4.852.315\t4.228.792\n1841\t724.262\t5.056.535\t4.332.273\n1842\t332.742\t2.432.904\t2.100.162\nTotaux\t2.646.529\t17.473.367\t14.826.838\nMoyenne annuelle\t661.632\t4.368.342\t3.706.710\n\nVoilà, en réalité, l’importance maritime, commerciale et financière de la pêche de la baleine.\n\nMessieurs, elle décline, et tout le monde s’en plaint. Ce n’est pas la faute des primes, vous en donnez de considérables. Savez-vous pourquoi cette pêche décline ? Parce qu’elle n’est pas suffisamment protégée. Je puis le savoir mieux qu’un autre : les plaintes arrivent à M. le ministre de la marine et à moi.\n\nLes baleiniers français se plaignent de l’inefficacité de la protection. Savez-vous d’où vient l’inefficacité de la protection ?\n\nLes régions où se pêchent les baleines sont mobiles, on vous l’a dit ; elles passent d’une région dans l’autre. Nous avons des bâtiments mobiles aussi pour protéger nos baleiniers ; mais nous n’avons pas de point fixe, pas de station au milieu de ces régions où les baleiniers puissent aller se rafraîchir, se ravitailler, se reposer, pas de point fixe où les bâtiments chargés de protéger la pêche puissent s’établir et rayonner partout où elle se porte.\n\nNous n’avons pas ce qu’ont les Anglais, ce qu’ont les Amé-",
+           "4-119": "Commerce de la France avec l’Amérique du Sud (côte ouest) et l’Amérique centrale.\n\nAMÉRIQUE DU SUD, CÔTE OUEST (MOYENNE DES TROIS ANNÉES).\nNavires\t70\nTonnage\t15.343\nImportations\t6.365.000\nExportations\t15.891.000\nTotal\t22.256.000\n\nAMÉRIQUE CENTRALE.\nNavires\t104\nTonnage\t17.779\nImportations\t10.203.000\nExportations\t16.053.000\nTotal\t26.256.000\n\nTotal\t48.512.000\n\nCOMMERCE CROISSANT D’ANNÉE EN ANNÉE.\n\nEn 1840\tNavires\tTonnage\tValeurs\nCôte ouest\t68\t14.218\t22.983.000\nCentre\t112\t19.346\t29.852.000\nTotal\t180\t33.564\t52.835.000\n\nEXPORTATIONS SEULES.\nCôte ouest\t17.802.000\nCentre\t18.140.000\nTotal\t35.942.000\n\nVoilà notre commerce avec la côte ouest de l’Amérique du Sud et l’Amérique centrale, 48,512,000 fr. ; et remarquez, messieurs, que c’est un commerce croissant.\n\nVoici le tableau du commerce croissant en y joignant la côte est ; il croît également comme sur la côte ouest ; je n’ai pas fait la décomposition, mais voici le tableau.\n\nEn 1839 : nombre des vaisseaux, 328. Entrée et sortie.\nEn 1840, 423.\nEn 1841, 530.\nTonnage : en 1839, 64,000 tonneaux.\nEn 1840, 83,000.\nEn 1841, 108,000.",
+           "4-129": "RELATIONS DE L’ANGLETERRE AVEC L’OCÉANIE EN 1840.\n\nNAVIGATION.\n(D’après les documents publiés par ordre du Parlement¹.)\n\nOCÉANIE.\nAnnée\tMouvement\tNouvelle-Galles, nav.\tTonnage\tNouvelle-Zélande, nav.\tTonnage\tTot. pour l’Océanie, nav.\tTonnage\n1839\tEntrée\t73\t22.374\t3\t1106\t76\t23.480\n1839\tSortie\t225\t90.127\t8\t3818\t233\t93.945\n1839\tTotal\t298\t112.501\t11\t4924\t309\t117.425\n1840\tEntrée\t70\t24.686\t3\t1219\t73\t25.905\n1840\tSortie\t300\t108.700\t20\t6637\t320\t115.337\n1840\tTotal\t370\t133.386\t23\t7856\t393\t141.242\n\nCOMMERCE DE L’ANGLETERRE AVEC L’OCÉANIE.\nVALEURS EXPORTÉES EN PRODUITS ANGLAIS.\nNouvelle-Galles du Sud, Van Diemen, etc.\t50,110,000 fr.\nNouvelle-Zélande\t970,000\nTotal\t51,080,000\n\nEst-ce que vous croyez, messieurs, que c’est là un fait indifférent ? Est-ce que vous croyez qu’il n’y a pas un grand avenir dans ce fait-là ? Est-ce qu’il n’est pas évident que ces terres nouvelles sont destinées à prendre un prodigieux développement de richesses, de population et d’activité ?\n\nEh bien, cet avenir prendra, quoi qu’on vous en dise, un développement bien plus grand et bien plus rapide quand le fait dont on vous a entretenus, le percement de l’isthme de Panama, aura eu lieu.\n\nJe ne retiendrai pas longtemps la Chambre sur ces détails, mais j’ai besoin cependant d’en dire un mot.\n\n¹ Ceux de 1841 n’avaient pas encore été publiés.",
+           "5-259": "ÉTAT DES DIRECTIONS ET BUREAUX ARABES.\n\nProvinces\tSubdivisions\tDirections\tBureaux\tDate de la création\tNoms des officiers qui les dirigent. MM.\nAlger\tAlger\tAlger\t\t4 avril 1844.\tDaumas, colonel.\nAlger\tAlger\t\tBlidah\tId.\tBourbaki, capitaine.\nAlger\tAlger\t\tDellis\t8 juin 1844.\tO’Malley, capitaine.\nAlger\tAlger\t\tBougie\t9 avril 1845.\tAngerand, capitaine d’artillerie.\nAlger\tMedeah\t\tCherchell\t4 avril 1844.\tMoulle, sous-lieutenant.\nAlger\tMedeah\t\tMedeah\tId.\tDucrot, capitaine.\nAlger\tMedeah\t\tBoghar\tId.\tGruard, sous-lieutenant.\nAlger\tMilianah\t\tMilianah\tId.\tSalignac-Fenelon, capitaine d’artillerie.\nAlger\tMilianah\t\tTeniet-el-Ahd\tId.\tMarguerite, sous-lieutenant.\nAlger\tOrléansville\t\tOrléansville\tId.\tRichard, capitaine du génie.\nAlger\tOrléansville\t\tTenès\tId.\tLapasset, capitaine.\nOran\tOran\tOran\t\tId.\tWalsin-Esterhazy, lieutenant-colonel.\nOran\tMostaganem\t\tMostaganem\tId.\tBosquet, lieutenant-colonel.\nOran\tMascara\t\tMascara\tId.\tDeligny, capitaine.\nOran\tMascara\t\tTiaret\tId.\tRomagnési, lieutenant.\nOran\tMascara\t\tSaïda\t\tYvée, lieutenant.\nOran\tTlemcen\t\tTlemcen\t4 avril 1844.\tBazaine, chef de bataillon.\nOran\tTlemcen\t\tLalla-Maghrnia\t15 juin 1844.\tSaal, lieutenant.\nConstantine\tConstantine\tConstantine\t\t4 avril 1844.\tBoissonnet, capitaine d’artillerie.\nConstantine\tBone\t\tPhilippeville\tId.\tAdam, capitaine.\nConstantine\tBone\t\tBone\tId.\tRose, capitaine.\nConstantine\tBone\t\tGuelma\tId.\tButet, capitaine.\nConstantine\tBone\t\tLa Calle\tId.\tPelletier, sous-lieutenant.\nConstantine\tSetif\t\tSetif\tId.\tRobert, capitaine.\n\nRésumé. — En fonctions, 3 directeurs et 21 bureaux arabes. — En organisation 8 bureaux.\nNota. — Le projet de budget pour 1847 comprend les crédits pour la création d’un bureau de 1ʳᵉ classe à Batna et de 7 bureaux de 2ᵉ classe à Djemma-Ghazaouat, à Sebdou, à Daïa, à Sidi-bel-Abbès, au Khamis des Beni-Ouragh, à Djidjeli et à Biskra.\nEn 1846, il a été alloué un crédit de 200,000 fr.\nPour 1847, il est demandé un crédit de 260,000 fr., demande admise par la commission du budget.",
+           "4-292": "faits et de tous les rapports spéciaux ; et puis adressez-nous, sur tel ou tel fait, sur tel ou tel moment, les questions que vous jugerez à propos de nous adresser. Alors nous verrons, alors nous pourrons déterminer les communications que nous aurons à vous faire. Nous ne pouvons faire ces communications à l’avance et d’une manière générale, confuse, comme vous le demandez ; nous ne savons pas, nous ne pouvons pas savoir sur quel point porteront vos questions et vos recherches ; nous ne vous disons pas d’avance, d’une manière absolue, que nous vous communiquerons tout ; nous ne vous disons pas non plus d’avance et d’une manière absolue que nous vous refuserons tout. Quand vous aurez lu, quand vous pourrez nous adresser de vraies questions, des questions précises, nous saurons alors ce que nous avons à faire ; jusque-là nous ne devons, nous ne pouvons que maintenir notre droit et les vrais principes du gouvernement.\n\nM. Odilon Barrot. — C’est à tort, messieurs, qu’on fait intervenir une question de principe. Les pouvoirs ne sauraient être contestés ; non-seulement le ministère peut retenir tel ou tel document, se refuser à le produire devant la Chambre ; il peut même davantage : il peut refuser les interpellations, il peut refuser de répondre ; il peut se renfermer dans ses attributions de pouvoir exécutif, demander, si la Chambre veut accuser ses actes, qu’elle formule une accusation. Il n’y a donc pas là une question de pouvoir, il n’y a qu’une question de bonne foi (Très-bien !), l’application légale des principes, des précédents du gouvernement représentatif.\n\nUn grand fait s’est produit, le pays s’en est ému, la Chambre s’en est saisie : un de nos amiraux, commandant une station navale, a été désavoué, rappelé.\n\nLe ministère avait-il en cela fait un acte de justice, un acte de respect pour les traités, ou bien avait-il brisé un agent qui n’avait d’autre tort que celui d’avoir cédé à une nécessité d’honneur et de dignité ?",
+           "4-293": "La question étant ainsi posée, le ministère n’a pas refusé les interpellations, il n’a pas refusé la production des documents.\n\nQue se passait-il donc entre lui et la Chambre ? Le ministre disait à la Chambre : Je ne crains pas de justifier mon acte devant le parlement ; je produis les documents dans lesquels j’ai puisé mes convictions.\n\nL’affaire ne commence pas, comme le disait M. le ministre des affaires étrangères, elle n’est pas terminée pour la Chambre et pour le pays ; je le reconnais, elle est en suspens, et elle le sera jusqu’à ce que l’instruction de cette affaire soit complète, et jusqu’à ce que toute la vérité soit connue.\n\nL’affaire ne commençait pas pour le gouvernement ; mais il y avait déjà quelque chose de consommé, d’irréparable ; le désaveu, le rappel de l’amiral étaient des actes sur lesquels vous ne pouvez pas revenir. Vous avez porté un jugement définitif ; nous avons le droit de vous demander compte de ce jugement ; nous avons le droit de vous demander compte des documents dans lesquels vous avez puisé cette cruelle nécessité à laquelle vous nous dites que vous avez cédé. Ces documents, en les présentant la première fois, vous vous plaigniez vous-même de ce qu’ils étaient insuffisants ; mais vous nous disiez que vous n’en aviez pas d’autres, que vous n’aviez pas d’autres pièces. Alors nous nous étonnions que, lorsque avec un peu de patience vous pouviez compléter l’instruction, vous l’aviez établie sur les quelques lignes que vous nous produisiez, énonçant purement et simplement un fait, une nécessité, sans aucun des documents qui pouvaient la justifier.\n\nNous vous disions que vous aviez frappé, que vous aviez découragé tous vos agents qui peuvent se trouver à 4,000 lieues de leur pays sans instructions. Voilà ce que nous vous disions.\n\nEh bien, il se trouve que, par des révélations ultérieures et par des aveux, il y avait, à côté de ces quelques lignes",
+           "4-294": "insignifiantes, des documents, des rapports détaillés des officiers, des agents qui commandaient dans l’île de Taïti, qui y représentaient notre gouvernement, qui y représentaient toute sa puissance, sa puissance militaire et civile, qui y exerçaient souverainement ce droit de protectorat qui leur était délégué ; et ces documents, vous ne les produisez pas, et cependant ils étaient les éléments nécessaires de cette instruction. Et aujourd’hui, lorsque nous vous demandons de produire, à la suite du rapport, les sources même où il a été puisé, les annexes nécessaires de ce rapport, les éléments dans lesquels vous avez formé votre conviction, afin que nous puissions former aussi la nôtre…\n\nM. Berryer. — Pour vous justifier d’avoir frappé, d’avoir désavoué.\n\nM. Odilon Barrot. — Vous invoquez les règles de la discipline, vous invoquez les règles de la hiérarchie ; en vérité, cela n’est pas sérieux. (Réclamations.)\n\nM. Marie. — Cela n’est pas loyal. (Bruit.)\n\nM. Odilon Barrot. — Je ne veux pas envenimer le débat ; je dis que cela n’est pas sérieux. Si nous voulons savoir la vérité, ce n’est pas seulement notre droit, c’est notre devoir vis-à-vis du pays ; et si nous demandons la vérité, qu’on la produise tout entière. (Oui ! oui !)\n\nSans doute vous pouvez vous renfermer dans vos restrictions ; nous n’avons aucun moyen de vous contraindre, de vous poursuivre, de vous vaincre ; mais notre droit aussi reste tout entier.\n\nEh bien, soit ; le rapport de l’amiral Dupetit-Thouars est produit ; vous vous réservez de ne rien produire de plus qu’au fur et à mesure de nos demandes, de nos exigences. Je croyais qu’il y avait un autre moyen de procéder plus noble, plus digne, plus loyal ; eh bien, nous vous suivrons dans cette voie ; vous ne nous découragerez pas, et nous ne nous arrêterons que lorsque la communication sera complète, lorsque la Chambre aura sous les yeux tous les éléments de conviction que vous avez eus vous-mêmes, et que nous aurons formé"
+          }
+          
+          def read_printing(v,p,lanes,lex):
+              name=f'{v}-{p}'
+              if name in transcribed:
+                  return transcribed[name],[],[]
+              return correct(v,p,lanes,lex)
+          
+          import csv, shutil
+          from collections import defaultdict,Counter
+          out=Path('public-texts')
+          def sha(data):return hashlib.sha256(data).hexdigest()
+          def save(relative,data):
+              location=out/relative
+              location.parent.mkdir(parents=True,exist_ok=True)
+              location.write_text(data,encoding='utf-8')
+          def savejson(relative,obj):
+              save(relative,json.dumps(obj,ensure_ascii=False,indent=1)+'\n')
+          def strip_marks(s):
+              s=ud.normalize('NFC',s).replace('\u00ad','-').replace('ﬁ','fi').replace('ﬂ','fl').replace('\u00a0',' ')
+              s=s.replace('\r','')
+              return re.sub(r'\n{3,}','\n\n','\n'.join(compact(a) for a in s.splitlines())).strip()
+          def body_text(p,raw):
+              s=strip_marks(raw)
+              lines=s.splitlines()
+              if not lines:return ''
+              l0=plain(lines[0])
+              if len(l0)<6 and len(lines)>=2 and l0.isdigit():
+                  lines=lines[1:]
+                  while lines and not lines[0]:lines.pop(0)
+                  l0=plain(lines[0]) if lines else ''
+              if len(l0)<71 and lines:
+                  a=re.sub('^[0-9]{1,3}','',l0)
+                  targets=['chambredesdeputes','chambredespairs','histoireparlementairedefrance']
+                  if any(fuzz.ratio(t,a[:len(t)])>73 for t in targets) and not (p==1 and 'histoire' in l0):lines.pop(0)
+              while lines and (not lines[-1] or re.match(r'^(digitized|d[il]gitized|google|g[o0]{2}gle|numéris[ée])',lines[-1],re.I)):lines.pop()
+              return '\n'.join(lines).strip()
+          def textwords(s):return re.finditer(r"[^\W\d_]+",s,re.UNICODE)
+          def train(s):
+              # Independent French reference vocabulary from the same author's first three volumes.
+              return Counter(t.group().casefold() for t in textwords(s))
+          def compare_variants(v,p,sets,alignments,lex):
+              lanes=[]
+              for j,z in enumerate(sets):
+                  if p not in alignments[j]:continue
+                  idx,match=alignments[j][p]
+                  w=z[idx]
+                  for layer in ('tess','archive'):
+                      s=body_text(p,w[layer])
+                      if not s:continue
+                      x=plain(s)
+                      tokens=[a.group().casefold() for a in textwords(s)]
+                      words=[a for a in tokens if len(a)>=2]
+                      known=sum(1 for a in words if a in lex)/max(1,len(words))
+                      confidence=w['conf'] if layer=='tess' else None
+                      noise=len(re.findall(r'[□►^|=~{}*_<>\\\[\]@�]',s))/max(len(s),1)
+                      lanes.append(dict(j=j,leaf=idx,layer=layer,confidence=confidence,s=s,flat=x,known=known,noise=noise,tokens=tokens,match=match))
+              if not lanes:raise ValueError(('empty page',v,p))
+              lengths=sorted(len(z['flat']) for z in lanes);target=statistics.median(lengths)
+              for z in lanes:
+                  comparisons={}
+                  for y in lanes:
+                      if y['j']==z['j']:continue
+                      sim=fuzz.ratio(z['flat'],y['flat'])/100
+                      comparisons[y['j']]=max(comparisons.get(y['j'],0),sim)
+                  z['support']=max(comparisons.values(),default=0)
+                  z['agreement']=statistics.mean(comparisons.values()) if comparisons else 0.
+                  coverage=min(1,len(z['flat'])/max(1,target))
+                  z['rank']=.50*z['known']+.31*z['agreement']+.09*(z['confidence'] or 0)/100+.1*coverage-min(.25,z['noise']*3)
+                  if len(z['flat'])<target*.72 and target>100:z['rank']-=.35
+              lanes.sort(key=lambda z:z['rank'],reverse=True)
+              return lanes
+          def correct(v,p,lanes,lex):
+              # Keep the base layout. Only change an anomalous token if other scans agree
+              # on the full word, immediate neighbours agree, and the replacement exists
+              # in the independent reference vocabulary. Retain every alternative.
+              base=lanes[0];a=base['tokens']
+              votes=defaultdict(lambda:defaultdict(set))
+              for z in lanes[1:]:
+                  if z['j']==base['j']:continue
+                  b=z['tokens']
+                  for op,i,q,j,h in Levenshtein.opcodes(a,b):
+                      if op=='equal':
+                          for k in range(i,q):votes[k][a[k]].add(z['j'])
+                      if op=='replace' and q==i+1 and h==j+1 and i*j!=0 and q<len(a) and h<len(b) and a[i-1]==b[j-1] and a[q]==b[h]:
+                          votes[i][b[j]].add(z['j'])
+              text=base['s']
+              parts=[];offset=0;changed=[];todo=[]
+              for i,m in enumerate(textwords(text)):
+                  old=m.group();key=old.casefold()
+                  if key in lex or key in votes[i] or len(key)<4 or not old.islower():continue
+                  fixes=[w for w in votes[i] if len(votes[i][w])>=2 and len(w)>=4 and lex[w]>=2 and Levenshtein.distance(w,key,score_cutoff=2)<=2 and len(w)>=len(key)-1]
+                  if len(fixes)==1:
+                      new=fixes[0]
+                      parts.append(text[offset:m.start()]);parts.append(new)
+                      offset=m.end()
+                      changed.append([i+1,old,new])
+                  elif len(key)>=5 and not any(key in lane['tokens'] for lane in lanes[1:] if lane['j']!=base['j']):
+                      todo.append([i+1,old])
+              parts.append(text[offset:])
+              return ''.join(parts),changed,todo
+          def saveTable(relative,records):
+              q=out/relative
+              q.parent.mkdir(parents=True,exist_ok=True)
+              with q.open('w',encoding='utf-8',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=list(records[0]),delimiter='\t')
+                  w.writeheader();w.writerows(records)
+          def process(v,lex):
+              ids=catalogue[str(v)]
+              records=[readSource(k) for k in ids]
+              sets=[r[0] for r in records]
+              alignments=align(v,sets)
+              entries=titles(v,sets,alignments)
+              for e in entries:
+                  assert e['number']==roman(e['entry'])
+              root=f'T{v}/'
+              savejson(root+'archives.json',[r[1] for r in records])
+              savejson(root+'sections.json',entries)
+              pages=[];checks=[];sources=[];edits=[];variations=[];reading=[]
+              for p in main_leaves(v):
+                  lanes=compare_variants(v,p,sets,alignments,lex)
+                  z=lanes[0];text,changes,suspect=read_printing(v,p,lanes,lex)
+                  status=[]
+                  if z['support']<.85:status.append('accord')
+                  if z['known']<.84:status.append('vocabulaire')
+                  if z['confidence'] is not None and z['confidence']<84:status.append('confiance')
+                  if len(text)<400:status.append('court')
+                  if f'{v}-{p}' in transcribed:status.append('releve_sur_image')
+                  if (v==4 and p in (45,116,117,119,129)) or (v==5 and p==259):status.append('tableau')
+                  if v==4 and p in (292,293):status.append('lacune_exemplaire_1')
+                  if len({a['j'] for a in lanes})<2:status.append('unique')
+                  if len({a['j'] for a in lanes})<2:raise ValueError(('unmatched',v,p))
+                  if not text:raise ValueError(('no text',v,p))
+                  section=max(e['entry'] for e in entries if e['printed_page']<=p)
+                  base=ids[z['j']]
+                  check=dict(page=p,section=roman(section),reading='transcribed' if f'{v}-{p}' in transcribed else 'ocr',copy=base,leaf=z['leaf'],layer=z['layer'],confidence=z['confidence'],agreement=round(z['support'],3),ref_words=round(z['known'],3),characters=len(text),changes=len(changes),review_tokens=len(suspect),flags=','.join(status))
+                  for i in range(3):check['leaf_'+str(i+1)]=alignments[i].get(p,('',))[0]
+                  checks.append(check)
+                  if changes:edits.append(dict(page=p,replacements=changes))
+                  if suspect:variations.append(dict(page=p,unconfirmed=suspect))
+                  pages.append(dict(page=p,section=roman(section),text=text))
+                  sources.append(dict(page=p,readings=[dict(copy=ids[q['j']],leaf=q['leaf'],layer=q['layer'],confidence=q['confidence'],text=sets[q['j']][q['leaf']][q['layer']]) for q in lanes]))
+                  reading.append(text)
+              save(root+'transcription.txt','\n\f\n'.join(reading)+'\n')
+              save(root+'pages.jsonl',''.join(json.dumps(rec,ensure_ascii=False)+'\n' for rec in pages))
+              save(root+'witnesses.jsonl',''.join(json.dumps(rec,ensure_ascii=False)+'\n' for rec in sources))
+              saveTable(root+'checks.tsv',checks)
+              savejson(root+'changes.json',edits)
+              savejson(root+'review.json',variations)
+              for p in ([1,116,117,119,291,292,293,294,298,309,318,319,320,321,322,596] if v==4 else [1,234,398,566,630,631]):
+                  x=pages[p-1]['text']
+                  log('SAMPLE',v,p,len(x),compact(x)[:66],'...',compact(x)[-58:])
+              factors=Counter(a for b in checks for a in b['flags'].split(',') if a)
+              repeat=[(a+1,a+2) for a in range(len(pages)-1) if fuzz.ratio(plain(reading[a]),plain(reading[a+1]))>72]
+              summary=dict(volume=v,sections=len(entries),pages=len(pages),characters=sum(len(t) for t in reading),witnesses=ids,adjustments=sum(a['changes'] for a in checks),flags=dict(factors),repeat=repeat)
+              log('SCORE',summary)
+              log('QUALITY',v,[(q['page'],q['agreement'],q['ref_words']) for q in sorted(checks,key=lambda q:q['ref_words'])[:12]],Counter((a['copy'],a['layer']) for a in checks))
+              log('LOW',v,[a['page'] for a in checks if a['agreement']<.7][:60])
+              return summary,entries
+          instructions="""François Guizot
+          Histoire parlementaire de France
+          Recueil complet des discours prononcés dans les Chambres de 1819 à 1848
+          Paris, Michel Lévy frères, 1863–1864
+          
+          Transcriptions des sources et concordance des exemplaires
+          Les relevés automatiques des tomes IV et V exigent une relecture avant toute
+          utilisation éditoriale. Aucun score ne certifie la fidélité d'un passage.
+          
+          Chaque tome dispose d’un répertoire, de T1 à T5. Le catalogue donne les sources.
+          Pour T1 à T3, consulter I-III.txt. Le texte suit l’ordre des blocs de l’édition
+          numérique. Les numéros de ligne de sections.json commencent à 1. L’introduction
+          du tome I précède les discours. La table du tome III identifie la seconde entrée
+          CIII sous le numéro CIII bis, ce qui donne 199 entrées de I à CXCVIII.
+          
+          Tomes IV et V
+          Les discours occupent les pages 1 à 596 du tome IV et 1 à 631 du tome V.
+          Les textes sont issus de numérisations répertoriées par Internet Archive.
+          Les identifiants et les empreintes des couches de texte figurent dans archives.json.
+          Pour consulter une page, compléter https://archive.org/details/ avec l’identifiant
+          de l’exemplaire. Le numéro de vue (leaf) commence à 1 dans chaque fichier source.
+          Les scans de Toronto servent au repérage de la pagination. Dans le tome IV,
+          les pages 292 et 293 du 13 avril 1844 sont rétablies à partir des autres copies.
+          Le redoublement des pages 320 et 321 dans la première copie est exclu.
+          
+          transcription.txt conserve un saut de page entre deux pages imprimées.
+          pages.jsonl donne une ligne par page, avec numéro du discours et texte.
+          sections.json et sommaire-IV-V.tsv relient les discours aux pages imprimées.
+          witnesses.jsonl conserve les lectures concurrentes, y compris les titres courants.
+          La couche archive provient du texte DjVu. La couche tess est une nouvelle lecture
+          par Tesseract, modèle français. Les césures et les notes restent à examiner.
+          
+          Les pages 45, 116, 117, 119, 129 et 292 à 294 du tome IV et la page 259 du
+          tome V ont été relevées sur les images. Ces pages sont indiquées par la
+          valeur transcribed dans la colonne reading. Les autres colonnes de mesures
+          décrivent les lectures automatiques avant cette intervention. Les deux
+          exemplaires complémentaires donnent le texte des pages 292 et 293 du tome IV.
+          La séance CXXXIII s’ouvre à la page 112. La séance CXXXII est datée du
+          5 mai 1843 à la Chambre des pairs dans le corps du livre.
+          
+          Les colonnes des tableaux sont séparées par des tabulations. Les accolades
+          de totalisation sont rendues par des lignes de total ou la répétition des
+          intitulés. Des incohérences apparentes restent signalées pour contrôle.
+          Au tome IV, page 45, plusieurs sommes diffèrent des totaux imprimés.
+          Page 116, vérifier particulièrement les primes de 1842 et la colonne des
+          quantités de fanons. Les chiffres reproduisent la lecture des pages, sans
+          recalcul silencieux. Au tome V, la table de la page 259 est imprimée de
+          travers. Les trois directions et les vingt et un bureaux ont été saisis
+          d’après les vues 270 et 276 des deux autres exemplaires. Les graphies
+          des noms propres et les chiffres appellent une dernière vérification.
+          
+          La transcription retient par page la lecture qui concorde le mieux avec les
+          autres copies et le vocabulaire des trois premiers tomes. Les titres courants
+          les plus reconnaissables sont écartés. Une correction ponctuelle demande deux
+          autres exemplaires concordants et une forme attestée dans les tomes I à III.
+          changes.json précise les mots remplacés. Les positions sont comptées à partir
+          de 1 parmi les suites de lettres du texte de la page. review.json recense
+          des mots isolés à examiner et peut inclure des noms propres corrects.
+          checks.tsv donne l’exemplaire choisi, le numéro de vue de chaque témoin,
+          le degré d’accord le plus élevé entre deux copies, les remplacements et les
+          points à examiner. Vérifier en priorité les tableaux, les dates, les chiffres,
+          les notes et les passages où les différentes lectures divergent.
+          
+          Pour contrôler le contenu extrait, exécuter sha256sum -c SHA256SUMS depuis
+          le dossier contenant ce fichier.
+          """
+          
+          prior=Path('earlier')
+          for row in (prior/'SHA256SUMS').read_text().splitlines():
+              checksum,rel=row.split('  ',1)
+              assert sha((prior/rel).read_bytes())==checksum
+          shutil.copytree(prior,out)
+          (out/'SHA256SUMS').unlink()
+          (out/'LIRE.txt').rename(out/'I-III.txt')
+          volumes=json.loads((out/'catalogue.json').read_text())
+          lex=Counter()
+          labels=[]
+          for v in (1,2,3):
+              vol=out/f'T{v}'
+              text=(vol/'transcription.txt').read_text()
+              lex.update(train(text))
+              L=text.splitlines()
+              for e in json.loads((vol/'sections.json').read_text()):
+                  assert L[e['line']-1]==e['source_label']
+                  labels.append(e['number'])
+          later=[]
+          for v in (4,5):
+              summary,entries=process(v,lex)
+              volumes.append(summary);later+=entries
+              labels.extend(e['number'] for e in entries)
+          expect=[roman(n) for n in range(1,199)]
+          expect.insert(expect.index('CIV'),'CIII bis')
+          assert labels==expect
+          assert len(set(labels))==199
+          savejson('catalogue.json',volumes)
+          saveTable('sommaire-IV-V.tsv',later)
+          save('LIRE.txt',instructions)
+          save('SHA256SUMS',''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in sorted(out.rglob('*')) if p.is_file()))
+          log("DONE",len(labels),'entries',len(later),'indexed in later scans',sum(q['pages'] for q in volumes[-2:]),'printed pages',sum(q['characters'] for q in volumes[-2:]),'characters',sha((out/'SHA256SUMS').read_bytes()))
           PY
+      - name: Check pagination and source references independently
+        run: |
+          python3 -u - <<'PY'
+          import hashlib,json,re,statistics,csv
+          from pathlib import Path
+          from collections import Counter
+          folder=Path('public-texts')
+          def dig(f):return hashlib.sha256(f.read_bytes()).hexdigest()
+          m=(folder/'SHA256SUMS').read_text().splitlines()
+          for l in m:
+              s,name=l.split('  ',1)
+              assert dig(folder/name)==s
+          assert len(m)==sum(f.is_file() for f in folder.rglob('*'))-1
+          std=json.loads((folder/'catalogue.json').read_text())
+          assert [e['sections'] for e in std]==[44,34,48,37,36]
+          for v,n in [(4,596),(5,631)]:
+              root=folder/f'T{v}'
+              sec=json.loads((root/'sections.json').read_text())
+              pgs=[json.loads(l) for l in (root/'pages.jsonl').read_text().splitlines()]
+              variants=[json.loads(l) for l in (root/'witnesses.jsonl').read_text().splitlines()]
+              chk=list(csv.DictReader((root/'checks.tsv').open(encoding='utf-8'),delimiter='\t'))
+              reading=(root/'transcription.txt').read_text().removesuffix('\n').split('\n\f\n')
+              assert len(pgs)==len(variants)==len(reading)==len(chk)==n
+              assert not std[v-1]['repeat']
+              assert [s['printed_page'] for s in sec]==sorted(set(s['printed_page'] for s in sec))
+              assert all(pgs[t['printed_page']-1]['section']==t['number'] for t in sec)
+              assert [t['entry'] for t in sec]==list(range(126,163) if v==4 else range(163,199))
+              sources=Counter()
+              for i,(p,raw,t,b) in enumerate(zip(pgs,variants,reading,chk),1):
+                  assert i==p['page']==raw['page']==int(b['page'])
+                  assert p['text']==t and len(t)>0 and '\ufffd' not in t and '\x00' not in t
+                  sources[len({q['copy'] for q in raw['readings']})]+=1
+              for j in range(1,4):
+                  refs=[int(b['leaf_'+str(j)]) for b in chk if b['leaf_'+str(j)]]
+                  assert refs==sorted(set(refs)),('non-increasing scan references',v,j)
+              assert not sources[1]
+              assert all(k['detected']==k['printed_page'] for k in sec)
+              assert len(set(reading))==n
+              assert all(len(t.strip())>130 for t in reading)
+              assert len([x for x in chk if x['reading']=='transcribed'])==(8 if v==4 else 1)
+              if v==5:
+                  data=[l.split('\t') for l in reading[258].splitlines() if '\t' in l][1:]
+                  assert len(data)==24 and all(len(r)==6 for r in data)
+                  assert sum(bool(r[2]) for r in data)==3 and sum(bool(r[3]) for r in data)==21
+                  assert all(bool(r[3])!=bool(r[2]) for r in data)
+                  assert all(q['leaf_2']=='270' and q['leaf_3']=='276' for q in chk if int(q['page'])==259)
+              else:
+                  assert reading[290].strip().endswith('de tous les') and reading[291].startswith('faits et de tous les rapports')
+                  assert reading[292].endswith('à côté de ces quelques lignes') and reading[293].startswith('insignifiantes,')
+                  assert pgs[111]['section']=='CXXXIII'
+                  assert len([l for l in reading[115].splitlines() if '\t' in l])==12
+                  for line in [k for k in reading[116].splitlines() if '\t' in k][1:6]:
+                      nums=[int(re.sub(r'\D','',x)) for x in line.split('\t')[1:]]
+                      assert nums[1]-nums[0]==nums[2],(v,line,nums)
+              if v==4:
+                  assert all(not x['leaf_1'] for x in chk[291:293])
+                  assert all(x['leaf_2'] for x in chk[291:293])
+                  assert int(chk[293]['leaf_1'])==302 and int(chk[321]['leaf_1'])==332
+                  assert all('CXLIV'==p['section'] for p in pgs[290:294])
+              print('RESULT',v,len(sec),n,'leaves',dict(sources),'mean pair agreement',round(statistics.mean(float(k['agreement']) for k in chk),4),'headings to reconcile',[k['number'] for k in sec if k['detected']!=k['printed_page']])
+          print('DONE','sha256 checks',len(m),dig(folder/'SHA256SUMS'))
+          PY
+      - name: Retain public transcripts and source checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Guizot-Histoire-parlementaire-I-V-sources
+          path: public-texts
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 9
