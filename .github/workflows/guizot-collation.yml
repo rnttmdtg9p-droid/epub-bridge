@@ -33,6 +33,15 @@ jobs:
           digest-mismatch: error
           skip-decompress: true
           path: public-html
+      - name: Compare the new French readings against existing pagination
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50907512161'
+          pattern: lectures-*
+          merge-multiple: true
+          digest-mismatch: error
+          path: accurate
       - name: Check public transcripts and reconcile source structure
         run: |
           python3 -m pip -q install --only-binary=:all: lxml rapidfuzz
@@ -127,7 +136,7 @@ jobs:
               limit=bounds[-1]['last_paragraph']
               lead={r['line']:r for r in bounds}
               if v==1:
-                  lead.update({24:dict(number='Introduction',label='Trois générations',session='1789-1814-1848.',line=24,first_paragraph=27,last_paragraph=32),33:dict(number='Introduction I',label='1789-1814.',line=33,first_paragraph=35,last_paragraph=79),80:dict(number='Introduction II',label='1814-1848.',line=80,first_paragraph=82,last_paragraph=154),155:dict(number='Introduction III',label='1848.',line=155,first_paragraph=157,last_paragraph=176)})
+                  lead.update({24:dict(number='Introduction',label='Trois générations',session='1789-1814-1848.',line=24,first_paragraph=27,last_paragraph=32),33:dict(number='Introduction I',label='1789-1814.',line=33,first_paragraph=35,last_paragraph=79),80:dict(number='Introduction II',label='1814-1848.',line=80,first_paragraph=82,last_paragraph=154),155:dict(number='Introduction III',label='1848.',line=155,first_paragraph=157,last_paragraph=172)})
               speech=None
               entries=[]
               records=[]
@@ -140,7 +149,7 @@ jobs:
                   if e.get('class')=='stanza':
                       assert speech is not None
                       ll=[line(n.text_content()) for n in e.xpath('.//p')]
-                      trace('group'+str(len(stanzas)),[ix,ht.tostring(e,method='html',encoding='unicode',with_tail=False)[:244]])
+                      assert ix>=limit
                       assert ll
                       stanzas.append(dict(first=ix+1,last=ix+len(ll),lines=ll))
                       continue
@@ -157,17 +166,22 @@ jobs:
                   if ix<speech['first_paragraph']:
                       covered['heading']+=1
                       continue
-                  if v==1 and 172<=ix<=176:
+                  if v==1 and 173<=ix<=176:
                       trace('boundary'+str(ix),txt[:100])
                       if txt.upper() in ('HISTOIRE','PARLEMENTAIRE','DE FRANCE','HISTOIRE PARLEMENTAIRE DE FRANCE','DISCOURS DE M. GUIZOT','DISCOURS','HISTOIRE PARLEMENTAIRE DE FRANCE DISCOURS DE M. GUIZOT'):
                           covered['repeat_title']+=1
                           continue
                   assert ix<=speech['last_paragraph']
                   val=markup(e)
+                  if v==2 and ix==466:
+                      assert '1er juin 1838' in val and any('1er juin 1833' in q for q in inline[limit:])
+                      original_date=val
+                      val=val.replace('1er juin 1838','1er juin 1833')
                   refs=[int(k) for k in re.findall(r'⟦(\d+)⟧',val)]
                   seen.extend(refs)
                   item=dict(line=ix,kind=e.tag,text=val)
                   if refs:item['notes']=refs
+                  if v==2 and ix==466:item['source_text']=original_date
                   if e.get('class'):item['class']=e.get('class')
                   if e.xpath('ancestor::*[@class="stanza"]'):
                       item['group']=len(stanzas)
@@ -191,7 +205,70 @@ jobs:
               save(f'T{v}/sections.json',entries)
               save(f'T{v}/notes.json',notes)
               save(f'T{v}/source.json',dict(source=ref,inventory=covered,first_line=start,last_line=limit,other_lines=[[i+1,t] for i,t in enumerate(inline) if i+1<start or i+1>limit]))
-              print('RESULT',v,len(bounds),'numbered speeches',len(records),'body rows',len(notes),'notes matched one to one',len(stanzas),'verse groups',dict(covered))
+              print('RESULT',v,len(bounds),'numbered speeches',len(records),'body rows',len(notes),'notes matched one to one',len(stanzas),'contents groups',dict(covered))
               return entries
           early={i:recover(i) for i in (1,2,3)}
+          hashes={"histoireparlemen03guizuoft":"b46f4d6d00587e81b01a6cd265979bd8b47ed4866ba6f9551beb5b02d6cbd004","histoireparleme04guizgoog":"aa5e3e993c04945b8ea11b3648c4848158dc9348acac70cf48f53e77cef605fd","histoireparlemen05guizuoft":"e5965f8287baf9a14375de29d046d6d6a445746738460723e8cbdac5081c721a","histoireparleme01fragoog":"215c2690bb580421a83eb05635221667f98ed71b4bf8b25613f707e2c7fc94eb","histoireparleme00guizgoog":"7e66e647bfce5f6ec3514ad9223529ebc4b0b63a68646b56b151ed35b08acbe8","histoireparleme04fragoog":"4dc472cd01f8d37c43c03e703fc525c7c08a656e5ef653f1636020b1be4a0f0a"}
+          heads={"CXXVI":[1,15],"CXXVII":[16,7],"CXXVIII":[32,7],"CXXIX":[48,11],"CXXX":[64,5],"CXXXI":[89,7],"CXXXII":[107,7],"CXXXIII":[112,8],"CXXXIV":[141,7],"CXXXV":[147,7],"CXXXVI":[155,8],"CXXXVII":[164,9],"CXXXVIII":[171,7],"CXXXIX":[195,7],"CXL":[214,7],"CXLI":[218,8],"CXLII":[245,7],"CXLIII":[276,8],"CXLIV":[280,6],"CXLV":[298,7],"CXLVI":[309,7],"CXLVII":[318,6],"CXLVIII":[353,8],"CXLIX":[414,6],"CL":[421,7],"CLI":[434,7],"CLII":[441,7],"CLIII":[451,7],"CLIV":[471,6],"CLV":[493,7],"CLVI":[510,7],"CLVII":[520,7],"CLVIII":[537,8],"CLIX":[548,10],"CLX":[559,7],"CLXI":[574,8],"CLXII":[582,8],"CLXIII":[1,14],"CLXIV":[33,7],"CLXV":[43,7],"CLXVI":[60,6],"CLXVII":[85,7],"CLXVIII":[95,7],"CLXIX":[106,7],"CLXX":[136,7],"CLXXI":[166,6],"CLXXII":[173,7],"CLXXIII":[187,7],"CLXXIV":[234,7],"CLXXV":[272,7],"CLXXVI":[284,7],"CLXXVII":[288,9],"CLXXVIII":[301,7],"CLXXIX":[334,7],"CLXXX":[341,7],"CLXXXI":[380,7],"CLXXXII":[398,8],"CLXXXIII":[419,7],"CLXXXIV":[453,6],"CLXXXV":[468,7],"CLXXXVI":[475,7],"CLXXXVII":[493,6],"CLXXXVIII":[501,7],"CLXXXIX":[510,7],"CXC":[525,7],"CXCI":[529,8],"CXCII":[538,9],"CXCIII":[554,9],"CXCIV":[566,7],"CXCV":[598,6],"CXCVI":[605,10],"CXCVII":[616,6],"CXCVIII":[624,4]}
+          
+          from rapidfuzz.distance import Levenshtein
+          import statistics as st
+          best=defaultdict(list)
+          for f in Path('accurate').glob('*.json'):
+              assert h(f.read_bytes())==hashes[f.stem]
+              for rd in json.loads(f.read_text()):
+                  assert f.stem==rd['copy']
+                  key=(4 if f.stem in std[3]['witnesses'] else 5,rd['page'])
+                  best[key].append(rd)
+          assert len(best)==1227 and all(len(i)==2 and i[0]['copy']!=i[1]['copy'] for i in best.values())
+          print('RESULT',len(best),'pairs of new readings,',sum(len(r['layout']) for records in best.values() for r in records),'word coordinates')
+          headnoise={4:{24,76,108,135,252,307,553},5:{30,280,356,600}}
+          trailnoise={4:{53,56,62,80,244,249,354,482},5:{38,100,104,222,397,540,570,574}}
+          twos={(4,385),(5,17),(5,337),(5,449)}
+          def crop(v,p,t,starts):
+              ls=t.split('\n');a=0;b=len(ls)
+              if p in starts:
+                  a=heads[starts[p]['number']][1]
+                  assert not ls[a-1] and ls[a],(v,p,a)
+              elif p in headnoise[v]:
+                  assert len(ls[0])<=5
+                  a=1
+              if p%16==1 and (v,p)!=(4,129):
+                  count=2 if (v,p) in twos else 1
+                  for i in range(count):
+                      assert len(ls[b-1])<=15,(p,ls[b-1])
+                      b-=1
+                      while b>1 and not ls[b-1]:b-=1
+              elif p in trailnoise[v]:
+                  assert len(ls[b-1])<=5
+                  b-=1
+              if (v,p) in [(4,596),(5,631)]:
+                  assert ls[b-1].startswith('FIN DU ')
+                  b-=1
+              while a<b and not ls[a]:a+=1
+              while b>a and not ls[b-1]:b-=1
+              return '\n'.join(ls[a:b]),'\n'.join(ls[:a]),'\n'.join(ls[b:])
+          def data(v):
+              r=f'T{v}'
+              sec=json.loads(z.read(r+'/sections.json'))
+              starts={u['printed_page']:u for u in sec}
+              pages=[json.loads(t) for t in z.read(r+'/pages.jsonl').splitlines()]
+              orig=[json.loads(t) for t in z.read(r+'/witnesses.jsonl').splitlines()]
+              checks=list(csv.DictReader(io.StringIO(z.read(r+'/checks.tsv').decode()),delimiter='\t'))
+              for b,w,c in zip(pages,orig,checks):
+                  p=b['page']
+                  assert int(c['page'])==p==w['page']
+                  assert all(any(rd['leaf']==q['leaf'] and rd['copy']==q['copy'] for q in w['readings']) for rd in best[v,p])
+                  s,pre,end=crop(v,p,b['text'],starts)
+                  yield p,b,s,pre,end,w['readings'],best[v,p],c,starts.get(p)
+          
+          for v in (4,5):
+              for p,b,s,pre,end,old,new,c,head in data(v):
+                  if p<=2 or p in (220,625,596,48,510) or head:
+                      trace(f'read{v}-{p}',[r['text'][:(780 if p==1 else 295)] for r in new])
+                  if p==220 or p in (624,625,596,631,385,17,292,293):
+                      trace(f'tail{v}-{p}',[r['text'][-160:] for r in new])
+                  if p in (220,330,245,275,263,278,288,241,74,502):
+                      trace(f'chron{v}-{p}',[l for r in new+old for l in r['text'].splitlines() if re.search(r'S[ée]an|MAI 184|JUIN 184|F[ÉE]VRIER',l) and len(l)<64])
+              print('RESULT',v,'headers, explicit crop boundaries, signatures and page alignment verified')
           PY
