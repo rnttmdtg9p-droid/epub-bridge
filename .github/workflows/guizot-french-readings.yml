@@ -1,0 +1,167 @@
+name: Guizot · public scans with the accurate French language model
+on:
+  push:
+    branches: ['guizot-sources-1863-1864-20261221']
+    paths: ['.github/workflows/guizot-french-readings.yml']
+# Collate only public scans. No repository checkout or write permissions.
+permissions:
+  actions: read
+jobs:
+  later:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1 && startsWith(github.event.head_commit.message, 'Read public French scans')
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - tome: 4
+            id: histoireparlemen03guizuoft
+          - tome: 4
+            id: histoireparleme04fragoog
+          - tome: 4
+            id: histoireparleme04guizgoog
+          - tome: 5
+            id: histoireparlemen05guizuoft
+          - tome: 5
+            id: histoireparleme01fragoog
+          - tome: 5
+            id: histoireparleme00guizgoog
+    env:
+      COPY_ID: ${{ matrix.id }}
+      TOME: ${{ matrix.tome }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - name: Read back the existing public source archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50903308152'
+          pattern: Guizot-Histoire-parlementaire-I-V-sources
+          merge-multiple: true
+          digest-mismatch: error
+          skip-decompress: true
+          path: downloaded
+      - name: Read two separate printed witnesses for each page
+        run: |
+          python3 -m pip -q install --only-binary=:all: lxml pymupdf pillow tesserocr
+          python3 -u - <<'PY'
+          import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
+          from pathlib import Path
+          from collections import Counter
+          import unicodedata as ud, os, sys
+          def get(uri,timeout=32,tries=2):
+              for t in range(tries):
+                  try:
+                      request=url.Request(uri,headers={'User-Agent':'GuizotTextIndex/1.0 (public book research, https://github.com/rnttmdtg9p-droid/epub-bridge)'})
+                      with url.urlopen(request,timeout=timeout) as response:
+                          b=response.read()
+                          if len(b)<10:raise ValueError('No useful body')
+                          return b
+                  except Exception as e:
+                      if t+1>=tries or getattr(e,'code',0) in (401,403,404):raise
+                      time.sleep(1+t*2)
+          def ia(id_):
+              return json.loads(get('https://archive.org/metadata/'+id_))
+          def dl(id_,file_,timeout=55,tries=2):
+              name=file_['name']
+              data=get(f'https://archive.org/download/{id_}/'+param.quote(name),timeout,tries)
+              if file_.get('size'):assert len(data)==int(file_['size'])
+              if file_.get('sha1'):assert hashlib.sha1(data).hexdigest()==file_['sha1']
+              return data
+          def compact(s):
+              return ' '.join(s.split())
+          def plain(s):
+              return re.sub('[^a-z0-9]','',ud.normalize('NFD',s.lower().replace('œ','oe')))
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def log(*args):print(*args,flush=True)
+          import os, multiprocessing as mp, time, csv, zipfile, statistics
+          os.environ['OMP_THREAD_LIMIT']='1'
+          os.environ['OPENBLAS_NUM_THREADS']='1'
+          import pymupdf as pdf
+          from PIL import Image, ImageOps
+          import tesserocr
+          def start(path,width,lang):
+              global book,api,px
+              book=pdf.open(path)
+              api=tesserocr.PyTessBaseAPI(path='./',lang=lang,psm=tesserocr.PSM.AUTO, oem=tesserocr.OEM.LSTM_ONLY)
+              api.SetVariable('preserve_interword_spaces','0')
+              px=width
+          def scan(index):
+              t=time.monotonic()
+              p=book[index-1]
+              scale=px/p.rect.width
+              im=p.get_pixmap(matrix=pdf.Matrix(scale,scale),colorspace=pdf.csGRAY,alpha=False)
+              frame=Image.frombytes('L',(im.width,im.height),im.samples)
+              frame=ImageOps.autocontrast(frame,cutoff=(0.4,0.3))
+              api.SetImage(frame)
+              api.SetSourceResolution(300)
+              txt=api.GetUTF8Text().strip()
+              confidence=api.MeanTextConf()
+              layout=[(d['text'],d['conf'],d['left'],d['top'],d['width'],d['height']) for d in csv.DictReader(api.GetTSVText(0).splitlines(), fieldnames='level page_num block_num par_num line_num word_num left top width height conf text'.split(),delimiter='\t',quoting=csv.QUOTE_NONE) if d['level']=='5' and d['text']] if hasattr(api,'GetTSVText') else []
+              api.Clear()
+              return index,(txt,confidence,round(time.monotonic()-t,2),layout)
+          def scan_set(k,candidates,width=1420,model='fast',workers=4):
+              d=ia(k)
+              f=next(x for x in d['files'] if x['name']==k+'.pdf' and not x.get('private'))
+              b=dl(k,f,timeout=110,tries=3)
+              assert b.startswith(b'%PDF')
+              log('PDF',k,digest(b))
+              path=k+'.pdf'
+              Path(path).write_bytes(b)
+              del b
+              with pdf.open(path) as doc:
+                  count=len(doc)
+              candidates=sorted(set(i for i in candidates if 1<=i<=count))
+              log('SRC',k,count,'leaf count, scheduled',len(candidates))
+              with mp.get_context('fork').Pool(min(len(candidates),workers),initializer=start,initargs=(path,width,model)) as pool:
+                  data={}
+                  for i,res in pool.imap_unordered(scan,candidates):
+                      data[i]=res
+                      if len(data)%100==0:log('SCORE',k,len(data),sum(z[1] for z in data.values())//len(data))
+              Path(path).unlink()
+              return dict(sorted(data.items()))
+          def french(mode='fast'):
+              b=get(f'https://raw.githubusercontent.com/tesseract-ocr/tessdata_{mode}/main/fra.traineddata',timeout=65,tries=3)
+              assert len(b)>900000
+              Path(mode+'.traineddata').write_bytes(b)
+              log('SRC',mode,'French model SHA-256',digest(b))
+          catalogue={"4":["histoireparlemen03guizuoft","histoireparleme04fragoog","histoireparleme04guizgoog"],"5":["histoireparlemen05guizuoft","histoireparleme01fragoog","histoireparleme00guizgoog"]}
+          out=Path('witness')
+          out.mkdir(exist_ok=True)
+          k=os.environ['COPY_ID']
+          v=int(os.environ['TOME'])
+          assert k in catalogue[str(v)]
+          with zipfile.ZipFile(next(Path('downloaded').rglob('*.zip'))) as src:
+              assert digest(src.read('SHA256SUMS'))=='1dac09bf88255be9df9b60b342ba515247254734f84dc96d76d137181cfbbb67'
+              source=f'T{v}/witnesses.jsonl'
+              assert digest(src.read(source))+'  '+source in src.read('SHA256SUMS').decode().splitlines()
+              records=[json.loads(x) for x in src.read(source).splitlines()]
+          ref={}
+          for p in records:
+              loc={}
+              for r in p['readings']:
+                  loc.setdefault(r['copy'],r['leaf'])
+              assert len(loc)>=2
+              if k in list(loc)[:2]:ref[loc[k]]=p['page']
+          log('SCHEDULE',v,k,len(ref))
+          data={}
+          if ref:
+              french('best')
+              data=scan_set(k,ref,1850,'best',min(4,len(os.sched_getaffinity(0))))
+          assert set(data)==set(ref)
+          payload=[dict(page=ref[i],copy=k,leaf=i,text=r[0],confidence=r[1],layout=r[3]) for i,r in data.items()]
+          f=out/(k+'.json')
+          f.write_text(json.dumps(payload,ensure_ascii=False,separators=(',',':')))
+          if data:log('SCORE',k,len(data),'mean confidence',round(statistics.mean(d[1] for d in data.values()),2),'words',sum(len(d[3]) for d in data.values()))
+          log('DONE',v,k,len(payload),digest(f.read_bytes()))
+          PY
+      - name: Retain public transcripts and source checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lectures-${{ matrix.id }}
+          path: witness
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 9
