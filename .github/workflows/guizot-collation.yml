@@ -138,12 +138,11 @@ jobs:
               for e in tree.xpath('//body//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::pre or self::p or self::tr or self::li or @class="stanza"]'):
                   if any(u.tag in ('pre','p','tr','li') for u in e.iterancestors()):continue
                   if e.get('class')=='stanza':
-                      assert speech is not None and not e.xpath('.//p')
-                      ll=[line(n.text_content()) for n in e.xpath('.//span') if n.get('class') in ('i4','i8')]
-                      if not ll:ll=[line(t) for t in re.split(r'<br\s*/?>',ht.tostring(e,method='html',encoding='unicode',with_tail=False)) if line(re.sub('<[^>]*>','',t))]
-                      piece=dict(kind='stanza',after=ix,lines=ll,html=ht.tostring(e,method='html',encoding='unicode',with_tail=False))
-                      stanzas.append(piece)
-                      speech['blocks'].append(piece)
+                      assert speech is not None
+                      ll=[line(n.text_content()) for n in e.xpath('.//p')]
+                      trace('group'+str(len(stanzas)),[ix,ht.tostring(e,method='html',encoding='unicode',with_tail=False)[:244]])
+                      assert ll
+                      stanzas.append(dict(first=ix+1,last=ix+len(ll),lines=ll))
                       continue
                   for br in e.xpath('.//br'):br.tail=' '+(br.tail or '')
                   txt=line(e.text_content())
@@ -158,9 +157,9 @@ jobs:
                   if ix<speech['first_paragraph']:
                       covered['heading']+=1
                       continue
-                  if v==1 and ix in (175,176):
+                  if v==1 and 172<=ix<=176:
                       trace('boundary'+str(ix),txt[:100])
-                      if txt.upper() in ('HISTOIRE PARLEMENTAIRE DE FRANCE','DISCOURS DE M. GUIZOT','DISCOURS','HISTOIRE PARLEMENTAIRE DE FRANCE DISCOURS DE M. GUIZOT'):
+                      if txt.upper() in ('HISTOIRE','PARLEMENTAIRE','DE FRANCE','HISTOIRE PARLEMENTAIRE DE FRANCE','DISCOURS DE M. GUIZOT','DISCOURS','HISTOIRE PARLEMENTAIRE DE FRANCE DISCOURS DE M. GUIZOT'):
                           covered['repeat_title']+=1
                           continue
                   assert ix<=speech['last_paragraph']
@@ -170,6 +169,9 @@ jobs:
                   item=dict(line=ix,kind=e.tag,text=val)
                   if refs:item['notes']=refs
                   if e.get('class'):item['class']=e.get('class')
+                  if e.xpath('ancestor::*[@class="stanza"]'):
+                      item['group']=len(stanzas)
+                      item['source_fragment']=ht.tostring(e,encoding='unicode',with_tail=False)
                   if e.xpath('.//i|.//em|.//sup|.//br|.//span[@class="sc" or @class="smcap"]'):
                       item['source_fragment']=ht.tostring(e,encoding='unicode',with_tail=False)
                   if not val:covered['pagination']+=1;continue
@@ -184,7 +186,7 @@ jobs:
               assert all(r['blocks'] for r in entries)
               assert len(entries)==len(bounds)+(4 if v==1 else 0)
               trace('linebreaks'+str(v),[[p.get('line'),p['text'][:61]] for p in records if p['kind']=='sitting'][:32])
-              if stanzas:trace('verses',[(i['after'],i['lines'][:2],i['html'][:90]) for i in stanzas])
+              if stanzas:save(f'T{v}/groups.json',stanzas)
               trace('firstlines'+str(v),[(e['number'],e['blocks'][0].get('text','')[:13]) for e in entries][:7])
               save(f'T{v}/sections.json',entries)
               save(f'T{v}/notes.json',notes)
