@@ -290,13 +290,24 @@ jobs:
                   spans=list(tok.finditer(alt))
                   other=[x[0].casefold() for x in spans]
                   if not other:continue
+                  def phrase(i,j):
+                      val=base[i];target=other[j]
+                      if len(val)>len(target) and j>0 and len(target)>1:
+                          prefix=other[j-1]
+                          gap=alt[spans[j-1].end():spans[j].start()]
+                          if prefix and len(prefix)<=5 and i>0 and prefix!=base[i-1] and '\n' not in gap:
+                              if gap.strip() in ("'","‘","’","´") and prefix in ('l','d','m','n','s','j','c','t','qu') and Levenshtein.distance(val,prefix+target)<=2:
+                                  return spans[j-1][0]+"'"+spans[j][0]
+                              if gap.isspace() and val==prefix+target and voc[prefix] and voc[target] and not voc[val]:return spans[j-1][0]+' '+spans[j][0]
+                      return spans[j][0]
                   for op,x,y,u,w in Levenshtein.opcodes(base,other):
                       if op=='equal':
                           for i,j in zip(range(x,y),range(u,w)):
                               evidence[i][base[i]].append((r['copy'],r.get('layer','best'),spans[j][0]))
                       elif op=='replace' and y-x==w-u and y-x<=5:
                           for i,j in zip(range(x,y),range(u,w)):
-                              evidence[i][other[j]].append((r['copy'],r.get('layer','best'),spans[j][0]))
+                              term=phrase(i,j)
+                              evidence[i][term.casefold()].append((r['copy'],r.get('layer','best'),term))
               return evidence
           def support(q):
               return len({c for c,k,w in q}),sum(k=='best' for c,k,w in q),len(q)
@@ -313,7 +324,23 @@ jobs:
                       if k==kk:continue
                       n,bb,alln=support(q)
                       if n<2:continue
-                      if len(k)<2 or not k.isalpha() or not x.isalpha():continue
+                      split=k.replace("'","").replace(' ','')
+                      if len(k)==4 and k.isdigit() and kk.isdigit() and len(kk)==4:
+                          if kk[0]=='4' and k=='1'+kk[1:] and k[:2] in ('17','18') and int(k)<=1848 and (bb>=1 or alln>=3):
+                              alternatives.append((k,n,bb,alln))
+                          continue
+                      if k=='il' and kk in ('11','1l','i1','1','ll') and alln>=3 and bb>=1:
+                          if re.match(r" +(?:y |a |fau|avait |est |[ns]e |[ns]'|sera |s[' ]|me |n[e’ ]|par[aâ]|en |peut|sait|suit|doit|nous |vous |m'|lui |va |prend|reste)",src[m.end():],re.I):
+                              alternatives.append((Counter(u for _,_,u in q).most_common(1)[0][0],n,bb,alln))
+                          continue
+                      if len(k)<2 or not split.isalpha() or not x.isalpha():continue
+                      if k!=split:
+                          if (bb>=1 and alln>=2 or alln>=3) and not voc[kk] and Levenshtein.distance(split,kk)<=2:
+                              alternatives.append((Counter(u for _,_,u in q).most_common(1)[0][0],n,bb,alln))
+                          continue
+                      if len(kk)>len(k) and kk.endswith(k) and kk[:-len(k)] in ('p','f','l','m','n','s','d','c','j','qu','lp','de','est','fait','le','la','en','du','un'):continue
+                      if len(kk)-len(k)>1:continue
+                      if (kk=='pe' and k=='de') or (kk=='i' and k=='il' and x=='i'):continue
                       dist=Levenshtein.distance(kk,k)
                       if dist>max(1,min(4,len(k)//3+1)):continue
                       if len(k)<4 and dist>1:continue
@@ -342,8 +369,14 @@ jobs:
               return ''.join(outp),edits,unresolved
           
           def cleanup(t):
-              t=re.sub(r'(?i)\b(M[.,] +)(Gui[zsx][oô][rlt]|Guor|Guizot)\b',r'\1Guizot',t)
+              t=re.sub(r'(?i)\b(M[.,] +)(G[uc][ir][zsx][oô][rlt]|Guor|Grizor|Guizot)\b',r'\1Guizot',t)
               t=re.sub(r'(?i)(M\. Guizot) +,',r'\1,',t)
+              t=re.sub(r"(?i)\b(M\. )Ga[a-zÀ-ÿ]{3,7}-Pa[cg][èëei][sxe]{1,2}(?=[.,— ])",r"\1Garnier-Pagès",t)
+              t=re.sub(r"(?i)\b(M\. )G[a-z]{2,4}-Des[a-z]{6,10}(?=[.,— ])",r"\1Guyet-Desfontaines",t)
+              t=re.sub(r"(?i)\b(M\. )G[lzpu]ais-Bizo[inmx]{1,2}\b",r"\1Glais-Bizoin",t)
+              t=re.sub(r"\b4p{1,2}robation\b","Approbation",t)
+              t=re.sub(r"\b4[aA]?gitation\b","Agitation",t)
+              t=re.sub(r"\b4ssentiment\b","Assentiment",t)
               return t
           def readpages(v):
               for p,b,s,pre,end,old,new,c,head in data(v):
@@ -355,6 +388,17 @@ jobs:
                   if c['reading']!='transcribed':val=cleanup(val)
                   if head:head=dict(head,source_heading=pre)
                   yield dict(page=p,number=b['section'],heading=head,text=val,reading=c['reading'],source_tail=end,source_prefix=pre,edits=edits,review=u)
+          
+          for v in (4,5):
+              for p,b,s,pre,end,old,new,c,head in data(v):
+                  if (v==4 and p in (74,330,338,386,426,439)) or (v==5 and p in (91,123,281,290)):
+                      trace(f'session{v}-{p}',[r['text'][:90] for r in new]+[w for r in new+old for w in r['text'].splitlines() if re.search(r'[sS][ée][a-z]{0,6} [dD][uue]|[.—-] *[Cc]hambre',w) and len(w)<80])
+                  for rd in new:
+                      for li in rd['text'].strip().splitlines()[1:]:
+                          if re.search(r'^[-—=. ]*(?:[Cc]ham[bp][rnt]e (?:des|de)|S[ée]an(?:ce|ee|ec) (?:du|des)).*\d',li) and len(li)<73 and not head:
+                              trace(f'heading{v}-{p}',li)
+                  if p%2==1 and p>1:
+                      trace(f'running{v}-{p}',[r['text'][:65].splitlines()[0] for r in new+old if r['text']][:5])
           
           for v in (4,5):
               xx=list(readpages(v))
