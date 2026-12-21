@@ -1,4 +1,4 @@
-name: Guizot · compare independent copies
+name: Guizot · index printed speeches I–III
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
@@ -10,8 +10,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
-      - name: Check publicly available text and scan editions
+      - name: Index public transcriptions against the printed sequence
         run: |
+          python3 -m pip -q install lxml
           python3 -u - <<'PY'
           import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
           from pathlib import Path
@@ -48,37 +49,71 @@ jobs:
                   r+=c*(x//n)
                   x%=n
               return r
-          ids=["histoireparlemen05guizuoft","histoireparleme00fragoog","histoireparleme00guizgoog","histoireparleme01guizgoog","histoireparleme05fragoog","histoireparleme06guizgoog","histoireparleme01fragoog","histoireparleme03guizgoog","histoireparleme00mgoog","histoireparleme02fragoog","histoireparleme02guizgoog","india.history.resource.72153","histoireparleme03fragoog","histoireparleme04fragoog","histoireparleme05guizgoog","histoireparleme04guizgoog","histoireparlemen03guizuoft","india.history.resource.72154"]
-          def sample(k):
-              try:
-                  d=ia(k); m=d['metadata']; ff=[f for f in d['files'] if not f.get('private')]
-                  info=[m.get(q,'') for q in ('volume','identifier-access','imagecount','google-id','oclc-id') if m.get(q)]
-                  title=m.get('title','')
-                  if 'parlemen' not in str(title).lower():return [k,str(title)[:50]]
-                  if m.get('access-restricted-item')=='true':return [k,'not public']
-                  files=[(q['name'],int(q['size'])//1000) for q in ff if q['name'].endswith(('.pdf','_djvu.txt','_djvu.xml'))]
-                  note=[k,info,files]
-                  txt=next((q for q in ff if q['name'].endswith('_djvu.txt')),None)
-                  if txt and int(txt['size'])<4200000:
-                      try:
-                          b=dl(k,txt,45,2)
-                          x=compact(b.decode('utf-8','replace'))
-                          years=Counter(re.findall(r'\b18[234]\d\b',x)).most_common(4)
-                          sig=plain(x)
-                          note+=[years,[z for z in ('tomequatrieme','tomecinquieme','cxxvi','clxiii','detouslesrapportsspeciaux','acotedecesquelqueslignes','findutomequatrieme','finducinquieme') if z in sig],x[18500:18580]]
-                      except Exception as ex:note.append(str(ex)[:90])
-                  return note
-              except Exception as ex:return [k,str(ex)[:120]]
-          def pg(n):
+          
+          from lxml import html as treehtml
+          import csv
+          out=Path('sources')
+          out.mkdir(exist_ok=True)
+          def write(path,data):
+              path=out/path
+              path.parent.mkdir(parents=True,exist_ok=True)
+              path.write_bytes(data if isinstance(data,bytes) else data.encode("utf8"))
+          def report(name,data):write(name,json.dumps(data,ensure_ascii=False,indent=1)+'\n')
+          def pg_extract(v,n):
               uri=f'https://www.gutenberg.org/cache/epub/{n}/pg{n}-images.html'
-              b=get(uri)
-              doc=b.decode('utf-8')
-              def strip(s):return compact(html.unescape(re.sub(r'<[^>]+>',' ',s)))
-              heads=[(h,strip(t)) for h,t in re.findall(r'<(h[12345])\b[^>]*>(.*?)</\1>',doc,flags=re.I|re.S)]
-              h2=[t for h,t in heads if re.fullmatch('[CLXVI]+[ .]*',t)]
-              log("SRC",n,len(b),len(h2),h2[:6],h2[-6:],heads[:9],heads[-4:])
-          with futures.ThreadPoolExecutor(max_workers=4) as p:
-              jobs=[p.submit(sample,j) for j in ids]
-              for n in (27905,28937,43308):pg(n)
-              for f in futures.as_completed(jobs):log("CAT",json.dumps(f.result(),ensure_ascii=False))
+              b=get(uri,tries=3)
+              root=treehtml.fromstring(b.decode('utf-8-sig'))
+              for a in root.xpath('//style|//script|//*[@id="pg-header" or @id="pg-footer"]'):a.drop_tree()
+              labels=[roman(i) for i in range((1,45,79)[v-1],(45,79,126)[v-1])]
+              if v==3:labels.insert(labels.index('CIV'),'CIII bis')
+              normalize=lambda s:re.sub(r'[\s.]+','',s).upper()
+              rawlabels=[normalize(k.replace(" bis","")) for k in labels]
+              heads=[];rows=[];points=[]
+              for e in root.xpath('//body//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6 or self::pre or self::p or self::tr or self::li]'):
+                  if any(a.tag in ('pre','p','tr','li') for a in e.iterancestors()):continue
+                  for br in e.xpath(".//br"):br.tail=' '+(br.tail or '')
+                  s=compact(e.text_content()) if e.tag!='tr' else ' | '.join(compact(i.text_content()) for i in e.xpath('./th|./td'))
+                  if not s:continue
+                  if e.tag.startswith('h') and normalize(s) in rawlabels:heads.append((len(rows),normalize(s)))
+                  rows.append(s)
+              seq=[h for i,h in heads]
+              start=next((i for i,t in enumerate(seq) if seq[i:i+len(labels)]==rawlabels),None)
+              log('SRC','Vol',v,'lines',len(rows),'possible headings',len(seq),'match',start)
+              if start is None:log("ERR",v,seq)
+              assert start is not None
+              for j,(k,label) in enumerate(heads[start:start+len(labels)]):
+                  assert rawlabels[j]==label
+                  points.append({'number':labels[j],'source_label':rows[k],'line':k+1})
+              assert len(rows)>800
+              write(f'T{v}/transcription.txt','\n'.join(rows)+'\n')
+              report(f'T{v}/sections.json',points)
+              return dict(volume=v,source=uri,sha256=digest(b),sections=len(points),lines=len(rows),note='Original heading numbers retained. For tome III the second CIII corresponds to CIII bis in the printed contents.' if v==3 else 'Source text with title matter and table of contents.')
+          records=[pg_extract(i,n) for i,n in enumerate((27905,28937,43308),1)]
+          assert [r['sections'] for r in records]==[44,34,48]
+          report('catalogue.json',records)
+          write('LIRE.txt','''François Guizot, Histoire parlementaire de France, tomes I–III
+          Recueil complet des discours prononcés dans les Chambres de 1819 à 1848.
+          
+          Sources et repères de lecture, en UTF-8. Chaque repère renvoie à la ligne
+          du titre dans le texte du tome correspondant, à partir de 1. La seconde
+          rubrique CIII du tome III porte le numéro CIII bis dans la table d'origine.
+          Les tables, variantes, notes et mentions liminaires sont conservées pour
+          la vérification. Les titres restent ceux du texte source. Les chiffres
+          de contrôle du catalogue portent sur les fichiers HTML d'origine.
+          
+          Textes préparés par les équipes de transcription des éditions numériques
+          27905, 28937 et 43308 du Projet Gutenberg, d'après les exemplaires numérisés
+          par la Bibliothèque nationale de France. Pour les crédits de chaque volume,
+          voir la notice et le fichier d'origine dont le catalogue donne l'adresse.
+          ''')
+          write('SHA256SUMS',''.join(digest(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in sorted(out.rglob('*')) if p.is_file()))
+          log('DONE',sum(r['sections'] for r in records),'entries')
           PY
+      - name: Retain public transcripts and source checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Guizot-I-III-textes-et-reperes
+          path: sources
+          if-no-files-found: error
+          retention-days: 60
+          compression-level: 9
