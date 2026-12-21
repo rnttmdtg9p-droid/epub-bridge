@@ -1,4 +1,4 @@
-name: Guizot · folio alignment IV–V
+name: Guizot · compare French text layers in IV and V
 on:
   push:
     branches: ['guizot-sources-1863-1864-20261221']
@@ -7,12 +7,33 @@ permissions: {}
 jobs:
   public-text:
     if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - tome: 4
+            id: histoireparlemen03guizuoft
+          - tome: 4
+            id: histoireparleme04fragoog
+          - tome: 4
+            id: histoireparleme04guizgoog
+          - tome: 5
+            id: histoireparlemen05guizuoft
+          - tome: 5
+            id: histoireparleme01fragoog
+          - tome: 5
+            id: histoireparleme00guizgoog
+    env:
+      COPY_ID: ${{ matrix.id }}
+      TOME: ${{ matrix.tome }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 19
     steps:
-      - name: Check lacunae and pagination in six independent scans
+      - name: Extract the public text layers and read the printed pages
         run: |
-          python3 -m pip -q install lxml
+          python3 -m pip -q install --only-binary=:all: lxml pymupdf pillow tesserocr
           python3 -u - <<'PY'
           import re,json,html,time,hashlib,urllib.request as url,urllib.parse as param,concurrent.futures as futures
           from pathlib import Path
@@ -78,20 +99,99 @@ jobs:
           def info_pg(k,pages):
               a=next(((i+1,x) for i,p in enumerate(pages[:45]) if len(x:=plain(p))>830),(0,''))
               return [k,len(pages),a[0],a[1][:75],[(i+1,compact(p)[:35])for i,p in enumerate(pages[:28]) if 'discussion' in plain(p)[:170]],compact(pages[307])[:60] if len(pages)>308 else '']
-          sources={"4":["histoireparlemen03guizuoft","histoireparleme04fragoog","histoireparleme04guizgoog"],"5":["histoireparlemen05guizuoft","histoireparleme01fragoog","histoireparleme00guizgoog"]}
-          def trial(k):
-              try:
-                  pages,meta=get_xml(k)
-                  log("SRC",info_pg(k,pages))
-                  cand=[(i+1,compact(t)[:64],compact(t)[-34:]) for i,t in enumerate(pages) if ('detouslesrapportsspeciaux' in plain(t) or 'acotedecesquelqueslignes' in plain(t))]
-                  if cand:log("GAP",k,cand)
-                  log('RESULT',k,[(i+1,compact(t)[:27]) for i,t in enumerate(pages) if (i in (44,96,204,295,300,301,302,303,304,305,316,317,318,328,329,331,332,341,396,450,573,598,613,641))])
-                  log('SCORE',k,[(i+1,compact(t)[:22]) for i,t in enumerate(pages[:32])if 'cxxvi' in plain(t) or 'clxiii' in plain(t) or 'histoireparlementairedefrance' in plain(t)])
-                  return len(pages)
-              except Exception as e:
-                  log('ERR',k,repr(e)[:320])
-                  return 0
-          with futures.ThreadPoolExecutor(max_workers=4) as pool:
-              counts=list(pool.map(trial,sources['4']+sources['5']))
-          log('DONE',counts)
+          import os, multiprocessing as mp, time
+          os.environ['OMP_THREAD_LIMIT']='1'
+          os.environ['OPENBLAS_NUM_THREADS']='1'
+          import pymupdf as pdf
+          from PIL import Image, ImageOps
+          import tesserocr
+          def start(path,width,lang):
+              global book,api,px
+              book=pdf.open(path)
+              api=tesserocr.PyTessBaseAPI(path='./',lang=lang,psm=tesserocr.PSM.AUTO, oem=tesserocr.OEM.LSTM_ONLY)
+              api.SetVariable('preserve_interword_spaces','0')
+              px=width
+          def scan(index):
+              t=time.monotonic()
+              p=book[index-1]
+              scale=px/p.rect.width
+              im=p.get_pixmap(matrix=pdf.Matrix(scale,scale),colorspace=pdf.csGRAY,alpha=False)
+              frame=Image.frombytes('L',(im.width,im.height),im.samples)
+              frame=ImageOps.autocontrast(frame,cutoff=(0.4,0.3))
+              api.SetImage(frame)
+              api.SetSourceResolution(300)
+              txt=api.GetUTF8Text().strip()
+              confidence=api.MeanTextConf()
+              api.Clear()
+              return index,(txt,confidence,round(time.monotonic()-t,2))
+          def scan_set(k,candidates,width=1420,model='fast',workers=4):
+              d=ia(k)
+              f=next(x for x in d['files'] if x['name']==k+'.pdf' and not x.get('private'))
+              b=dl(k,f,timeout=110,tries=3)
+              assert b.startswith(b'%PDF')
+              path=k+'.pdf'
+              Path(path).write_bytes(b)
+              del b
+              with pdf.open(path) as doc:
+                  count=len(doc)
+              candidates=sorted(set(i for i in candidates if 1<=i<=count))
+              log('SRC',k,count,'leaf count, scheduled',len(candidates))
+              with mp.get_context('fork').Pool(min(len(candidates),workers),initializer=start,initargs=(path,width,model)) as pool:
+                  data={}
+                  for i,res in pool.imap_unordered(scan,candidates):
+                      data[i]=res
+                      if len(data)%100==0:log('SCORE',k,len(data),sum(z[1] for z in data.values())//len(data))
+              Path(path).unlink()
+              return dict(sorted(data.items()))
+          def french(mode='fast'):
+              b=get(f'https://raw.githubusercontent.com/tesseract-ocr/tessdata_{mode}/main/fra.traineddata',timeout=65,tries=3)
+              assert len(b)>900000
+              Path(mode+'.traineddata').write_bytes(b)
+              log('SRC',mode,'French model SHA-256',digest(b))
+          catalogue={"4":["histoireparlemen03guizuoft","histoireparleme04fragoog","histoireparleme04guizgoog"],"5":["histoireparlemen05guizuoft","histoireparleme01fragoog","histoireparleme00guizgoog"]}
+          out=Path('witness')
+          out.mkdir(exist_ok=True)
+          k=os.environ['COPY_ID']
+          v=int(os.environ['TOME'])
+          assert k in catalogue[str(v)]
+          offsets={4:[10,11,11],5:[10,11,11]}
+          start_page=offsets[v][catalogue[str(v)].index(k)]+1
+          end_page=(596 if v==4 else 631)+start_page-1
+          full=range(start_page,end_page+(1 if k.endswith('uoft') else 25))
+          def baseline(k):
+              pages,meta=get_xml(k)
+              r={i:pages[i-1] for i in full if i<=len(pages)}
+              payload={'id':k,'volume':v,'layers':r,'source':meta}
+              (out/(k+'.json')).write_text(json.dumps(payload,ensure_ascii=False))
+              log('SRC',k,'xml',len(r),'leaves')
+              return payload
+          def recognize(k):
+              french('fast')
+              data=scan_set(k,full,1420,'fast',min(4,len(os.sched_getaffinity(0))))
+              log('SCORE',k,len(data),'OCR mean',round(statistics.mean(v[1] for v in data.values()),2))
+              return data
+          with futures.ThreadPoolExecutor(max_workers=1) as p:
+              fut=p.submit(baseline,k)
+              try:ocr=recognize(k)
+              except Exception as ex:
+                  log('ERR',k,'PDF',repr(ex)[:220])
+                  ocr={}
+              try:rec=fut.result()
+              except Exception as ex:
+                  log('ERR',k,'XML',repr(ex)[:220])
+                  rec={'id':k,'volume':v,'layers':{},'source':{'identifier':k}}
+          usable=max(len(ocr),len(rec['layers']))
+          assert usable>575
+          rec['ocr']=ocr
+          f=out/(k+'.json')
+          f.write_text(json.dumps(rec,ensure_ascii=False))
+          log('DONE',k,len(rec['layers']),len(ocr),f.stat().st_size,digest(f.read_bytes()))
           PY
+      - name: Retain public transcripts and source checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: texte-${{ matrix.id }}
+          path: witness
+          if-no-files-found: error
+          retention-days: 4
+          compression-level: 9
