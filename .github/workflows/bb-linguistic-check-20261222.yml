@@ -6,7 +6,7 @@ name: Isolated language service check
 permissions: {}
 jobs:
   readiness:
-    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.event_name == 'push' && github.event.forced == false && github.run_attempt == '1' && github.ref == 'refs/heads/bb-linguistic-check-20261222' && github.event.before == '19b0e2b1a659ff40496686231f3f60f9b3960437'
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.event_name == 'push' && github.event.forced == false && github.run_attempt == '1' && github.ref == 'refs/heads/bb-linguistic-check-20261222' && github.event.before == '34e04465493953a2c17709fe2b5e5de9cf18b584'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -43,5 +43,28 @@ jobs:
               raise SystemExit('REQUEST_STATUS_%d'%e.code) from None
           except Exception:
               raise SystemExit('UNAVAILABLE') from None
-          print('COUNT_VALIDATED')
+          import base64, hashlib, subprocess, pathlib
+          receipt={'run':os.environ['GITHUB_RUN_ID'],'check':'count_tokens','model':payload['model'],'input_tokens':n,'request':hashlib.sha256(req.data).hexdigest(),'attempt':1}
+          certificate=base64.b64decode('MIIELTCCApWgAwIBAgIUAwWTs7TnpDpEQjPduPpZ69DwgDMwDQYJKoZIhvcNAQELBQAwJjEkMCIGA1UEAwwbVGVtcG9yYXJ5IGVkaXRvcmlhbCByZWNlaXB0MB4XDTI2MTIyMjIzNDAzN1oXDTI2MTIyNzIzNDAzN1owJjEkMCIGA1UEAwwbVGVtcG9yYXJ5IGVkaXRvcmlhbCByZWNlaXB0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA1dId4ovW0I3wmfvvyLhtovOuO7sbDsPal0eL/M7zRyavB96Lw3tABmhErD2AYAZ/HVjf1vnbs+8KCuzZtQyrWas1x2k+aBlZEspG9KOeqpOXvvdUU4hUq9sNR2gWMITtxmsTJorU6/zf0ooXPAasYepN9S0Ci/4lfx3hWqfy4nO70Ma5ikxdVPuKLeps6rR65O3tX0qRgEwa56AqIGjuqgzQq6C0iAflVEsSy5eVganxWqZNhkE+fsa9KfosIZLRo2WZlJ7HW3LUUFQaSVzB9sqk8gvNUvgTxSNNOw2YVteUREvYo6Q3kuONI+B7kAKFvj3qfzVYqXorMGkclNqi0AvNkIuxBEcFZsZwPCGRpnhXIFvm38MxnJaljE47t5qwhDdiWpdViAuO+83snJk1VKSyLxwb5WD6MuOPo8F2eB5/iTfKxy5hn92shllp+t9AYusi3ZYLPeBupINl+tw33LO66W8WwoySTrfHRmV6KyKrydHG51WdaRPIHhK5rsAVAgMBAAGjUzBRMB0GA1UdDgQWBBR6pyikFkfl6kmd7DZ2EMbGTbCRvjAfBgNVHSMEGDAWgBR6pyikFkfl6kmd7DZ2EMbGTbCRvjAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBekjyScF+2KoHYMBT25XOugXa9fCF8whYKWt8aAeH3tmGDnoTVdzx8M063VPLkceQ0jLxKGfBUnI6rH6mtIAMqRQ5JTjHNawCtP5/Fj8kAmdR0x6dQ3/FvebXqbItThxdVEhJ2hjIcJI0MwIACL7aiFtIKSXSJgw+f/enBdJWalUydzTARySV5CCxkvPydwNDX99zhm3jr+7RFqYBlnRxis7TRURHFeKuJfx1sm3L41u/SPbduLnuPiTUKNd+uFu0UuoQKoFwmpr8GiY2Lv0MM1cVjB4YWgoenTWOhwkaCGvs1vYdCUhn9A4Da2mHcODj0OqQ8tD52uKpsZYwwFe8T4W1l/biHO8iYv5bhghaMxjtCK8gczaQg/Bx5+jNOXNZfa3q6l17MfaYwBmfEq+JC08c/0siDvkNKzG4S+Ek2e4jLjzwlHjfmnJRAcow0el4G/7N+zdX5mzzh20+w5um3nOprPfGm5wV2x6kOgcLuAqnquUAV9TEJDIYxqF/hwYU=',validate=True)
+          pathlib.Path('recipient.der').write_bytes(certificate)
+          data=json.dumps(receipt,sort_keys=True).encode()
+          try:
+              def run(args,src):
+                  return subprocess.run(['/usr/bin/openssl',*args],input=src,capture_output=True,check=True,timeout=20,env={'PATH':'/usr/bin:/bin'}).stdout
+              run(['x509','-inform','DER','-checkend','3600','-noout'],certificate)
+              ciphertext=run(['cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','recipient.der'],data)
+              if len(ciphertext)<len(data)+64:
+                  raise ValueError()
+              pathlib.Path('receipt.cms').write_bytes(ciphertext)
+          except Exception:
+              raise SystemExit('DELIVERY_UNAVAILABLE') from None
+          print('SEALED')
           PY
+      - name: Return encrypted receipt only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-receipt
+          path: receipt.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
