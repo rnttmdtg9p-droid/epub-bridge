@@ -1,0 +1,69 @@
+name: Guizot · public dates and speaker attributions
+on:
+  push:
+    branches: ['guizot-sources-1863-1864-20261221']
+    paths: ['.github/workflows/guizot-witness-index.yml']
+# Compare only the verified public source files. No checkout.
+permissions: {}
+jobs:
+  collate:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1 && startsWith(github.event.head_commit.message, 'Index public Guizot witnesses')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      actions: read
+    steps:
+      - name: Read back the existing public source archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50910116465'
+          pattern: Guizot-public-texts-I-V
+          merge-multiple: true
+          digest-mismatch: error
+          skip-decompress: true
+          path: downloaded
+      - name: Extract readings directly from public historical transcripts
+        run: |
+          python3 -m pip -q install --only-binary=:all: rapidfuzz
+          python3 -u - <<'PY'
+          import zipfile,hashlib,json,io,re,unicodedata as ud
+          from collections import defaultdict,Counter
+          from pathlib import Path
+          from rapidfuzz.distance import Levenshtein
+          b=next(Path('downloaded').glob('*.zip')).read_bytes()
+          sha=lambda x:hashlib.sha256(x).hexdigest()
+          assert sha(b)=='d46a6ec6862e8be775cd9eef486b12066adaee90eb346793786e37950b422fdc'
+          z=zipfile.ZipFile(io.BytesIO(b))
+          assert z.testzip() is None and sha(z.read('SHA256SUMS'))=='7d27cd64859b33c3f357bd2f14a1839cbc59e958acb5870d52c7fdf4feb6f12e'
+          for ll in z.read('SHA256SUMS').decode().splitlines():
+              code,name=ll.split('  ',1)
+              assert sha(z.read(name))==code
+          def report(k,rows):print('READ',k,json.dumps(rows,ensure_ascii=False,separators=(',',':')))
+          catalogue=json.loads(z.read('sources/transcriptions/catalogue.json'))
+          def tokens(x):return re.findall(r'[^\W_]+',re.sub(r'(?<=\w)-\s*\n\s*(?=\w)','',x))
+          def norm(w):return ''.join(c for c in ud.normalize('NFD',w.lower()) if not ud.combining(c))
+          for v in [4,5]:
+              high=defaultdict(list)
+              ids=catalogue[v-1]['witnesses']
+              for idx in ids:
+                  for r in json.loads(z.read('sources/lectures/'+idx+'.json')):
+                      high[r['page']].append((idx,'best',r['text']))
+              pages=json.loads(z.read(f'T{v}/pages.json'))
+              readings=[json.loads(t) for t in z.read(f'sources/transcriptions/T{v}/witnesses.jsonl').splitlines()]
+              for p,(r,w) in enumerate(zip(pages,readings),1):
+                  assert p==w['page']==r['page'] and len(high[p])==2
+                  s=r['reading_text']
+                  ts=tokens(s)
+                  a=list(map(norm,ts))
+                  words=[i for i,t in enumerate(ts) if re.search('[0-9]',t) or i and ts[i-1] in ('M','MM','H','N') or re.search('[a-zÀ-ÿ][A-Z]',t)]
+                  rel=defaultdict(list)
+                  for c,layer,t in high[p]+[(u['copy'],u['layer'],u['text']) for u in w['readings']]:
+                      other=tokens(t)
+                      lookup={}
+                      for op,x,y,i,j in Levenshtein.opcodes(a,list(map(norm,other))):
+                          if op=='equal' or op=='replace' and y-x==j-i:lookup.update(zip(range(x,y),other[i:j]))
+                      for i in words:rel[i].append(lookup.get(i,''))
+                  report(f'v{v}p{p}',[[i,ts[i],' '.join(ts[max(i-3,0):i]),' '.join(ts[i+1:i+4]),rel[i]] for i in words])
+              print('RESULT',v,len(pages),'pages indexed against independent scan witnesses')
+          PY
