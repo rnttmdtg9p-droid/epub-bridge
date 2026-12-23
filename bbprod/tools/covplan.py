@@ -8,8 +8,10 @@
   covplan.py show LANG [N]                 last N plans
 
 Log: /mnt/project-files/production/cover_plans/LANG.jsonl (one JSON per line, newest last). A plan is reserved
-at `plan` time so two builders never draw the same combination. Re-running `plan` for the same NNN replaces its
-reservation. Rules (window = last plans of OTHER books in the same language):
+at `plan` time so two builders never draw the same combination (the log is locked, so two reservations at the same
+moment get different windows). Re-running `plan` for the same NNN marks the old entry superseded (kept in place) and
+appends the new one. Each plan stores the window it was judged against ('win'); `check` judges against that saved
+window, so another builder's later re-plan can't fail an already-valid plan (2026-12-23, 295/388/337). Rules (window = last plans of OTHER books in the same language):
   layout   not in last 4          ground   not in last 3; pale grounds (cream/white/ivory) at most 1 of last 4
   medium   not in last 4          logo     not in last 2; top-centre at most 1 of last 5
   typeclass not in last 2         titlepos not in last 2
@@ -70,12 +72,31 @@ def lock(L):
     raise SystemExit('cover_plans lock busy')
 
 
+KEYS = ('nnn', 'layout', 'titlepos', 'ground', 'medium', 'logo', 'typeclass')
+WIN = 5   # longest look-back of any rule
+
+
+def live(hist):
+    return [x for x in hist if not x.get('superseded')]
+
+
+def window(hist, nnn):
+    """Snapshot of the plans a new reservation for nnn is judged against (stored with the plan as 'win')."""
+    return [{k: x.get(k) for k in KEYS} for x in live(hist) if x.get('nnn') != nnn][-WIN:]
+
+
+def legacy_windows(plan, hist):
+    """Plans reserved before 2026-12-23 carry no 'win'. Judge them against the log before their reservation, both in
+    log order and with later re-plans (newer ts, moved to the end) taken out; either passing is enough."""
+    own = [i for i, x in enumerate(hist) if x.get('nnn') == plan.get('nnn') and (not plan.get('ts') or x.get('ts') == plan.get('ts'))]
+    before = hist[:own[-1]] if own else hist
+    ws = [before]
+    if plan.get('ts'): ws.append([x for x in before if not x.get('ts') or x['ts'] < plan['ts']])
+    return ws
+
+
 def violations(plan, hist):
-    # compare only with plans reserved BEFORE this one (log order; ts fallback), so a later reservation by another
-    # builder can't fail an already-valid plan at gate time (race seen on it 085/423, 2026-12-14)
-    own = [i for i, x in enumerate(hist) if x.get('nnn') == plan.get('nnn') and x.get('ts') == plan.get('ts')]
-    if own and plan.get('ts'): hist = hist[:own[-1]]
-    elif plan.get('ts'): hist = [x for x in hist if not x.get('ts') or x['ts'] < plan['ts']]
+    # hist = the comparison window (plans of other books reserved before this one), oldest first
     h = [x for x in hist if x.get('nnn') != plan.get('nnn')]
     last = lambda k, n: [x.get(k) for x in h[-n:]]
     v = []
@@ -96,8 +117,8 @@ def logo_ok(logo, tpos):
     return not logo.startswith(tz)
 
 
-def pick(L, nnn, hist):
-    rnd = random.Random(f'{L}{nnn}{len(hist)}')
+def pick(L, nnn, hist, seed=0):
+    rnd = random.Random(f'{L}{nnn}{seed}')
     for _ in range(20000):
         lay = rnd.choice(list(LAYOUTS)); tpos = rnd.choice(LAYOUTS[lay])
         logos = [l for l in LOGOS if logo_ok(l, tpos)]
@@ -167,10 +188,12 @@ def main():
         L, nnn = a[1], a[2]; out = a[a.index('--out') + 1] if '--out' in a else 'cover'
         d = lock(L)
         try:
-            hist = [x for x in load(L) if x.get('nnn') != nnn]
-            plan = pick(L, nnn, hist); plan['ts'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+            full = load(L); win = window(full, nnn)
+            plan = pick(L, nnn, win, len(full)); plan['ts'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()); plan['win'] = win
+            for x in full:
+                if x.get('nnn') == nnn: x['superseded'] = True
             with open(logpath(L) + '.tmp', 'w') as f:
-                for x in hist + [plan]: f.write(json.dumps(x) + '\n')
+                for x in full + [plan]: f.write(json.dumps(x) + '\n')
             os.replace(logpath(L) + '.tmp', logpath(L))
         finally: os.rmdir(d)
         os.makedirs(out, exist_ok=True)
@@ -180,12 +203,15 @@ def main():
         print(brief(plan))
     elif a[0] == 'check':
         L, pf = a[1], a[2]; plan = json.load(open(pf))
-        hist = load(L); idx = [i for i, x in enumerate(hist) if x.get('nnn') == plan['nnn']]
-        hist = hist[:idx[-1]] if idx else hist   # judge against what came before its reservation
-        v = violations(plan, hist)
+        if 'win' in plan: v = violations(plan, plan['win'])
+        else:   # reserved before saved windows: `plan` only reserves a plan that passed at that moment, so a plan that
+            # matches its log entry exactly is accepted; anything else is judged against the log before it
+            hist = load(L)
+            if any(all(x.get(k) == plan.get(k) for k in KEYS + ('ts',)) for x in hist if plan.get('ts')): v = []
+            else: v = min((violations(plan, w) for w in legacy_windows(plan, hist)), key=len)
         print('\n'.join(v) or 'ok'); sys.exit(1 if v else 0)
     elif a[0] == 'show':
-        for x in load(a[1])[-int(a[2]) if len(a) > 2 else -10:]: print(json.dumps(x))
+        for x in live(load(a[1]))[-int(a[2]) if len(a) > 2 else -10:]: print(json.dumps({k: v for k, v in x.items() if k != 'win'}))
     elif a[0] == 'seed':   # seed LANG NNN layout titlepos ground medium logo typeclass  (record covers made before the planner)
         L = a[1]; k = ['nnn', 'layout', 'titlepos', 'ground', 'medium', 'logo', 'typeclass']
         with open(logpath(L), 'a') as f: f.write(json.dumps(dict(zip(k, a[2:9]), seeded=True)) + '\n')
