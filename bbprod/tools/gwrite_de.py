@@ -69,12 +69,13 @@ for k,t,e in items:
     if cur is None: continue
     if k=='hr': cur['b'].append('<hr class="bb-break"/>'); continue
     cls=e.get('class') or ''
-    if t.strip().upper() in ('FIN','FIN.','ENDE','ENDE.'): cur['b'].append('<p class="bb-end">Fin</p>'); continue
+    if t.strip().upper() in ('FIN','FIN.','ENDE','ENDE.'): cur['b'].append(f'<p class="bb-end">{t.strip().rstrip(".").capitalize()}</p>'); continue
     if 'c' == cls or cls=='cb': cur['b'].append(f'<p class="bb-center">{t}</p>'); continue
     if t.startswith('\x01'): cur['b'].append(f'<p class="bb-verse">{t[1:]}</p>'); continue
     cur['b'].append(f'<p>{t}</p>')
 for s in secs:
-    if cfg.get('cut_after_fin',True) and '<p class="bb-end">Fin</p>' in s['b']: s['b']=s['b'][:s['b'].index('<p class="bb-end">Fin</p>')+1]
+    _e=[i for i,b in enumerate(s['b']) if b.startswith('<p class="bb-end">')]
+    if cfg.get('cut_after_fin',True) and _e: s['b']=s['b'][:_e[0]+1]
 def opencaps(s):
     for i,b in enumerate(s['b']):
         if b.startswith('<p>'):

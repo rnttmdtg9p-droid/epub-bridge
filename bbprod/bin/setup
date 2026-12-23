@@ -4,7 +4,7 @@
 set -e
 R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd); W=${1:-/home/user/W}
 mkdir -p "$W/b" "$W/keep"
-for d in tools tpl tpl_en tpl_es tpl_fr tpl_it tpl_de; do [ -e "$W/$d" ] || ln -s "$R/$d" "$W/$d"; done
+for d in tools tpl tpl_en tpl_es tpl_fr tpl_it tpl_de tpl_ru; do [ -e "$W/$d" ] || ln -s "$R/$d" "$W/$d"; done
 [ -e "$W/keep/1397" ] || ln -s "$R/keep/1397" "$W/keep/1397"
 # legacy recipes read ../es039/src/css/local.css (gwrite*) and ../fr071/cfg.json (itprep, cfg copies)
 for d in es039 fr071; do [ -e "$W/b/$d" ] || ln -s "$R/keep/b/$d" "$W/b/$d"; done

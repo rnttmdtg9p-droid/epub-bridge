@@ -1,14 +1,16 @@
 """pgfn.py pre IN.htm OUT.htm notes.json  -- PG footnotes (div.footnote / a.fnanchor) -> @@N<id>@@ markers + notes.json
    pgfn.py post SRCDIR notes.json [--lang de] -- markers -> SE noterefs + text/endnotes.xhtml (+spine/toc)
-   Language: --lang, else SRCDIR/lang if it starts with "de" (gwrite_de writes it), else Italian. de -> lang de, "Anmerkungen", „…“ quotes."""
+   Language: --lang de|ru, else SRCDIR/lang if it starts with de/ru (gwrite_de/gwrite_ru write it), else Italian. de -> "Anmerkungen", „…“; ru -> "Примечания", «…»."""
 import sys,re,json,html
 _LA=sys.argv[sys.argv.index('--lang')+1] if '--lang' in sys.argv else None
 if '--lang' in sys.argv: i=sys.argv.index('--lang'); del sys.argv[i:i+2]
 if not _LA and len(sys.argv)>2 and sys.argv[1]=='post':
-    try: _LA='de' if open(sys.argv[2]+'/lang').read().strip().startswith('de') else None
+    try: _LA=open(sys.argv[2]+'/lang').read().strip()[:2]; _LA=_LA if _LA in ('de','ru') else None
     except OSError: pass
-NLANG,NHEAD=(('de','Anmerkungen') if _LA=='de' else ('it-IT','Note'))
+NLANG,NHEAD={'de':('de','Anmerkungen'),'ru':('ru','Примечания')}.get(_LA,('it-IT','Note'))
 def smart(t):
+    if NLANG=='ru':
+        t=re.sub(r'(^|[\s(\[—-])"',r'\1«',t); t=t.replace('"','»'); t=t.replace("'",'’'); return t
     if NLANG=='de':
         t=re.sub(r'(^|[\s(\[—-])"',r'\1„',t); t=t.replace('"','“')
         t=re.sub(r"(^|[\s(\[—-])'",r"\1‚",t); t=t.replace("'",'’'); return t

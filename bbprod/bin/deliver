@@ -9,7 +9,7 @@ Device folders: Mac /Users/alexkroogman/Downloads/boundary_bay_epubs/<folder>/ a
 """
 import sys, os, json, glob, re, subprocess
 P = os.environ.get('BBP', '/mnt/project-files/production'); BIN = os.path.dirname(os.path.abspath(__file__))
-FOLDER = {'it': 'italian_expansion', 'fr': 'french_expansion', 'es': 'spanish_expansion', 'en': 'english', 'de': 'german_expansion', 'ru': 'russian'}
+FOLDER = {'it': 'italian_expansion', 'fr': 'french_expansion', 'es': 'spanish_expansion', 'en': 'english', 'de': 'german_expansion', 'ru': 'russian_expansion'}
 ROOTS = ['/Users/alexkroogman/Downloads/boundary_bay_epubs', '/Volumes/Crusable/boundary_bay_epubs']
 cmd, L = sys.argv[1], sys.argv[2]; O = f'{P}/outbox/{L}'
 rels = {os.path.basename(p)[:3]: json.load(open(p)) for p in sorted(glob.glob(f'{O}/*.release.json'))}

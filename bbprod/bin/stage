@@ -14,7 +14,7 @@ ISBN = opt('--isbn', None); TERR = opt('--territory', ''); REBUILD = '--rebuild'
 L, N, F, LINE, FP, OWNER = a[:6]; N = f'{int(N):03d}'
 P = os.environ.get('BBP', '/mnt/project-files/production'); BIN = os.path.dirname(os.path.abspath(__file__)); T = os.path.join(BIN, '..', 'tools')
 DEF_ISBN = {'it': '978-0-00-000000-2 (provvisorio)', 'es': '978-0-00-000000-2 (provisional)', 'fr': '978-0-00-000000-2 (provisoire)',
-            'en': '978-0-00-000000-2', 'de': '978-0-00-000000-2 (vorläufig)'}
+            'en': '978-0-00-000000-2', 'de': '978-0-00-000000-2 (vorläufig)', 'ru': '978-0-00-000000-2 (предварительный)'}
 ISBN = ISBN or DEF_ISBN.get(L, '978-0-00-000000-2')
 if not re.match(rf'^{N}_[A-Za-z].*_{L.upper()}\.epub$', os.path.basename(F)):
     sys.exit(f'STAGE REFUSED: file name must be {N}_Author_Title_{L.upper()}.epub (got {os.path.basename(F)})')

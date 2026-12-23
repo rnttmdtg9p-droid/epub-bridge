@@ -63,3 +63,8 @@ made outside the planner (old lines).
 tpl_de (Warum Klassiker lesen?), bbbuild_de.py, mkgen_de.py, bbqa_de.py, gwrite_de.py, depg.sh. Labels and texts copied from the
 delivered German expansion books (e.g. 399). Cover rotation log production/cover_plans/de.jsonl seeded with drive covers 379–399.
 Drive folder german_expansion/ (lowercase contents.txt). See docs/briefs/builder-ready.md, German section.
+
+## Russian (ru)
+tpl_ru (essay «Зачем всё-таки читать классику?»), bbbuild_ru.py, mkgen_ru.py, bbqa_ru.py, gwrite_ru.py, pgfn_ru.py, rupg.sh,
+fontcover.py (Cyrillic glyph check, also run by cover_en.py). queue/ru = ranks 201–400 of Russian_Collection_next_200_titles_201-400.xls
+(row "sheet" block holds English title, genre, text status). Drive folder russian_expansion/.
