@@ -20,6 +20,7 @@ Rules (code: origin):
   COVERPALE pale cream/white ground while 1+ of the last 4 covers also has one (Alex 12-14 18:34)
   COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
+  TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
 """
 import sys, os, re, json, zipfile, glob, unicodedata
@@ -170,6 +171,19 @@ if PLAN is not None or PLANG:
     else:
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'covplan.py'), 'check', PLANG, PLAN], capture_output=True, text=True)
         if r.returncode: F('COVERPLAN', r.stdout.strip().replace('\n', '; '))
+# TEXTSCAN (Russian only; the scan skips other languages)
+try:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))
+    from textscan_ru import scan as _tscan
+    _TF, _TW = _tscan(EPUB)
+    if _TF is not None:
+        for k, v in _TF.items():
+            hard = k == 'ANGLE_MARKER' or (k == 'SOURCE_NOTE' and not all(re.search(r'Прим\. ред|Примечание редакт', x) for x in v))
+            (F if hard else W)('TEXTSCAN', f'{k}: {v}')   # '(Прим. ред.)' in a period endnote is legitimate (298 Полтава) -> warn
+        for k, v in _TW.items():
+            if len(v) >= 3: W('TEXTSCAN', f'{k}: {v}')
+except Exception as e:
+    W('TEXTSCAN', f'scan error {e!r}')
 for w in warns: print('WARN', w)
 for f in fails: print('FAIL', f)
 json.dump({'fails': fails, 'warns': warns}, open(re.sub(r'\.epub$', '', EPUB) + '.gate.json', 'w'), ensure_ascii=False, indent=1)
