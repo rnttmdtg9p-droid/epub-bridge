@@ -20,6 +20,7 @@ Rules (code: origin):
   COVERPALE pale cream/white ground while 1+ of the last 4 covers also has one (Alex 12-14 18:34)
   COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
+            [warn only for ru 401-553 with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
   TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
 """
@@ -30,7 +31,7 @@ def opt(n, d=None):
     if n in args:
         i = args.index(n); v = args[i + 1]; del args[i:i + 2]; return v
     return d
-BOOKJ = opt('--book'); PLAN = opt('--plan'); PLANG = opt('--lang'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts'); SELF = opt('--self')
+BOOKJ = opt('--book'); PLAN = opt('--plan'); PLANG = opt('--lang'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts'); SELF = opt('--self'); COVSRC = opt('--cover-source')
 STRICT = '--strict' in args; args = [a for a in args if not a.startswith('--')]
 EPUB = args[0]
 fails, warns = [], []
@@ -151,7 +152,12 @@ if COVER:
     def sig(p):
         im = Image.open(p).convert('RGB').resize((6, 9)); return [c for px in im.getdata() for c in px]
     im = Image.open(COVER).convert('L'); L = ImageStat.Stat(im).mean[0] / 255
-    if L < 0.35: F('COVERDARK', f'mean lightness {L:.2f}')
+    if COVSRC is None and SELF:   # outbox re-check: take it from the staged release file
+        _rj = os.path.join(os.path.dirname(os.path.abspath(EPUB)), f'{int(SELF):03d}.release.json')
+        if os.path.exists(_rj): COVSRC = json.load(open(_rj)).get('cover_source')
+    _eng = (COVSRC or '').strip().lower() == 'english edition'
+    _ru_sf = SELF and SELF.isdigit() and 401 <= int(SELF) <= 553 and re.search(r'_RU\.epub$', EPUB)
+    if L < 0.35: (W if (_eng and _ru_sf) else F)('COVERDARK', f'mean lightness {L:.2f}' + (' (adapted English cover)' if _eng and _ru_sf else ''))
     if CDIR:
         mine = sig(COVER); others = sorted(glob.glob(os.path.join(CDIR, '*.jpg')), key=os.path.getmtime)
         others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER) and not (SELF and os.path.splitext(os.path.basename(o))[0] == SELF)][-8:]
