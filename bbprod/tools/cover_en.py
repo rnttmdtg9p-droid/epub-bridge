@@ -16,6 +16,9 @@ import json,sys,os,asyncio
 from PIL import Image
 W,Hh=1950,2993
 spec=json.load(open(sys.argv[1])); out=sys.argv[2]
+_art = spec.get('art')   # 12-24: a missing art file rendered a blank page silently (Sender Blank 3510/569)
+if not _art or not os.path.isfile(_art):
+    sys.exit(f"cover_en: art file not found: {_art!r} (relative to {os.getcwd()}); fix spec.json 'art' or run from the book dir")
 TOOLS=os.path.dirname(os.path.abspath(__file__))
 def css(d): return ';'.join(f'{k}:{v}' for k,v in (d or {}).items())
 _txt=' '.join(str(spec.get(k) or '') for k in ('title','author','subtitle','translator'))
