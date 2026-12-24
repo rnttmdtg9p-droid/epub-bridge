@@ -21,6 +21,7 @@ Rules (code: origin):
   COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
             [COVERDARK and COVERPALE warn only for ru 401-553 with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
+  TITLELANG English page <title> (Chapter/Part/Endnotes...) in a Russian book        (12-24 sci-fi run)
   TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
 """
@@ -101,6 +102,11 @@ FOREIGN = {'it': ['Cubierta', 'Portada', 'Couverture', 'Cover</a>'], 'fr': ['Cub
            'ru': ['Cubierta', 'Portada', 'Copertina', 'Couverture', 'Umschlag', 'Cover</a>', 'Indice', 'Inhalt', 'Contents</a>']}
 for w in FOREIGN.get(lang, []):
     if w in navt: W('NAVLANG', f'nav.xhtml has {w!r} in a {lang} book')
+# TITLELANG (12-24: Russian sci-fi books kept English <title>Chapter 1</title> from the source EPUB)
+if lang == 'ru':
+    for n, t in xh.items():
+        m = re.search(r'<title>\s*((?:Chapter|Part|Book|Endnotes|Notes|Footnotes|Contents|Prologue|Epilogue|Introduction|Preface|Appendix)\b[^<]*)</title>', t)
+        if m: F('TITLELANG', f'{n}: English <title> {m.group(1)!r} in a ru book')
 # PAGELANG (12-19: pgfn_it.py wrote lang="it-IT" + "Note" on German endnotes pages)
 for n, t in xh.items():
     m = re.search(r'<html[^>]*\blang="([a-zA-Z]{2})', t)
