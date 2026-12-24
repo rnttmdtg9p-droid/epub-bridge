@@ -22,7 +22,7 @@ Rules (code: origin):
   COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
   COVERFLAT 88%+ of the cover within a few levels of one colour (no art)      (12-24 Sender Blank)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
-            [COVERDARK, COVERPALE and COVERSIM warn only for ru 401-553 with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
+            [COVERDARK, COVERPALE and COVERSIM warn only for ru 401-553 and 554-649 (12-24 Sholem Aleichem / Feuchtwanger) with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
   TITLELANG English page <title> (Chapter/Part/Endnotes...) in a Russian book        (12-24 sci-fi run)
   TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
@@ -170,7 +170,7 @@ if COVER:
         _rj = os.path.join(os.path.dirname(os.path.abspath(EPUB)), f'{int(SELF):03d}.release.json')
         if os.path.exists(_rj): COVSRC = json.load(open(_rj)).get('cover_source')
     _eng = (COVSRC or '').strip().lower() == 'english edition'
-    _ru_sf = SELF and SELF.isdigit() and 401 <= int(SELF) <= 553 and re.search(r'_RU\.epub$', EPUB)
+    _ru_sf = SELF and SELF.isdigit() and (401 <= int(SELF) <= 553 or 554 <= int(SELF) <= 649) and re.search(r'_RU\.epub$', EPUB)
     # COVERFLAT (12-24: Sender Blank covers rendered as a plain teal page when the art path did not resolve)
     _sm = Image.open(COVER).convert('RGB').resize((60, 90)); _px = list(_sm.getdata())
     _med = tuple(sorted(c[i] for c in _px)[len(_px) // 2] for i in range(3))
