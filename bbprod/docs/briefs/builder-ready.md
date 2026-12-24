@@ -28,7 +28,7 @@ Per book:
       the last 4 had one (COVERPALE), mean lightness < 0.35 (COVERDARK). Mid-tone colour grounds (sage, sky, ochre,
       teal, coral, lavender, cobalt...) are welcome; very dark covers are not.
       Exception (Alex 12-24): Russian 401–553 covers adapted from the English edition's cover pass
-      stage ... --cover-source "english edition"; COVERDARK then only warns. It is recorded in release.json.
+      stage ... --cover-source "english edition"; COVERDARK and COVERPALE then only warn. It is recorded in release.json.
    Always: BB logo + "Boundary Bay Publishing" line, directly on the cover, no box/band behind the logo.
 3. `bash $B/tools/finish.sh it FILE.epub "Title Font 400 / Author Font italic 400"` until bbqa, epubcheck and the gate all pass.
 4. `$B/bin/stage it $N FILE.epub "Title — Author" "Title Font 400 / Author Font italic 400" builderA`

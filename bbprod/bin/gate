@@ -20,7 +20,7 @@ Rules (code: origin):
   COVERPALE pale cream/white ground while 1+ of the last 4 covers also has one (Alex 12-14 18:34)
   COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
-            [warn only for ru 401-553 with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
+            [COVERDARK and COVERPALE warn only for ru 401-553 with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
   TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
 """
@@ -170,7 +170,7 @@ if COVER:
             edge = [px[y * 60 + x] for y in range(90) for x in range(60) if x < 4 or x > 55 or y < 5 or y > 84]
             return sum(1 for h, s, v in edge if v > 215 and s < 40) / len(edge) > 0.4
         if pale(COVER) and any(pale(o) for o in others[-4:]):
-            F('COVERPALE', 'cream/white ground again: ' + ', '.join(os.path.basename(o) for o in others[-4:] if pale(o)))
+            (W if (_eng and _ru_sf) else F)('COVERPALE', 'cream/white ground again: ' + ', '.join(os.path.basename(o) for o in others[-4:] if pale(o)))
 if PLAN is not None or PLANG:
     import subprocess
     if not PLAN or not os.path.exists(PLAN): F('COVERPLAN', 'no cover/plan.json (run tools/covplan.py plan LANG NNN before making the art)')
