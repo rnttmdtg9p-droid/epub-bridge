@@ -125,13 +125,14 @@ seen = {}
 _rk = SELF or (re.match(r'^(\d+)_', os.path.basename(EPUB)) or [None, None])[1]
 _daf = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'keep', 'dup_allow.json')
 _dupok = set(json.load(open(_daf, encoding='utf-8')).get(f'{lang}/{int(_rk)}', {}).get('paragraphs', [])) if (_rk and os.path.exists(_daf)) else set()
+_dupok = {re.sub(r'\s+', '', x) for x in _dupok}   # compare without spaces: the drop-cap span splits «Во-первых» into «В о-первых»
 for n, t in sorted(xh.items()):
     if re.search(r'/bb-', n) or 'nav' in n: continue
     paras = [strip(p) for p in re.findall(r'<p[^>]*>(.*?)</p>', t, re.S)]
     verse = {strip(p) for p in re.findall(r'<p class="bb-verse"[^>]*>(.*?)</p>', t, re.S)}
     for p in paras:
         if len(p) >= 120:
-            if p in seen and seen[p] != n and p in _dupok: W('DUP-ALLOWED', f'listed formula repeated in {n}: {p[:60]!r}')
+            if p in seen and seen[p] != n and re.sub(r'\s+', '', p) in _dupok: W('DUP-ALLOWED', f'listed formula repeated in {n}: {p[:60]!r}')
             elif p in seen and seen[p] != n and p in verse: W('DUP', f'verse refrain in {seen[p]} repeated in {n}: {p[:60]!r}')
             elif p in seen and seen[p] != n: F('DUP', f'paragraph in {seen[p]} repeated in {n}: {p[:60]!r}')
             elif p in seen: W('DUP', f'paragraph repeated in {n} (refrain?): {p[:60]!r}')
