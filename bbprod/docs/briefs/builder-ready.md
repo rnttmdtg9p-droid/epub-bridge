@@ -78,3 +78,10 @@ Same steps with `ru` (queue/ru, recent_covers/ru, `covplan.py plan ru $N`, `fini
   Kelly Slab, Podkova, Oswald, Montserrat, Raleway, Rubik, Unbounded, Russo One, Jost, Manrope, Tenor Sans, Poiret One, Philosopher,
   Comfortaa, Lobster, Marck Script, Bad Script, Caveat, Great Vibes, Amatic SC, Stalinist One, Seymour One.
 - 399 and 400 are held until 2027-01-01 (authors died 1956).
+
+## English (`en`, new ranks 3500+) — from 2026-12-24
+- Ranks 3500–3549 (Sholem Aleichem) and 3550–3599 (Feuchtwanger), translated texts in `production/src/en/NNNN/` (same layout as `src/ru`). Ranks are 4 digits: name files `3550_Author_Title_EN.epub`, and pass 3550 to q, stage and gate.
+- Queue `production/queue/en/`. Seed with `q init en sheet.tsv` (rank<TAB>title<TAB>author<TAB>died), then `q set en NNNN type=translate source.src_dir=...`.
+- Template `tpl_en`, cover plan `tools/covplan.py plan en NNNN`. Fonts are logged in `production/usedfonts_en.txt`; the gate also checks the older English lines' `english-toolkit/usedfonts_A/B.txt`.
+- Stage: `stage en NNNN FILE "Title — Author" "Title Font / Author Font" OWNER [--territory "US only"]`. The English CONTENTS line is `file<TAB>ISBN<TAB>Title (territory)`, with no rank or author, like the existing english/CONTENTS.txt. Default ISBN is the placeholder 978-0-00-000000-2.
+- Delivery copies to `english/` on both drives, with the cover as `english/covers/NNNN.jpg` (the English folder names covers by rank).

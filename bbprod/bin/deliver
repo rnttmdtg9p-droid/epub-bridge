@@ -12,7 +12,10 @@ P = os.environ.get('BBP', '/mnt/project-files/production'); BIN = os.path.dirnam
 FOLDER = {'it': 'italian_expansion', 'fr': 'french_expansion', 'es': 'spanish_expansion', 'en': 'english', 'de': 'german_expansion', 'ru': 'russian_expansion'}
 ROOTS = ['/Users/alexkroogman/Downloads/boundary_bay_epubs', '/Volumes/Crusable/boundary_bay_epubs']
 cmd, L = sys.argv[1], sys.argv[2]; O = f'{P}/outbox/{L}'
-rels = {os.path.basename(p)[:3]: json.load(open(p)) for p in sorted(glob.glob(f'{O}/*.release.json'))}
+rk = lambda f: re.match(r'^(\d+)', os.path.basename(f)).group(1)   # 3-digit ranks, or 4-digit for English 3500+
+rels = {rk(p): json.load(open(p)) for p in sorted(glob.glob(f'{O}/*.release.json'))}
+# English master folder names covers covers/<rank>.jpg; the other languages use covers/<epub stem>.jpg
+covname = lambda n, r: f'{int(n)}.jpg' if L == 'en' else f"{os.path.splitext(r['file'])[0]}.jpg"
 if cmd == 'plan':
     mx = int(sys.argv[sys.argv.index('--max') + 1]) if '--max' in sys.argv else 20
     files = []
@@ -21,7 +24,7 @@ if cmd == 'plan':
             d = f'{root}/{FOLDER[L]}'
             files.append({'stagedPath': f"{O}/{r['file']}", 'devicePath': f"{d}/{r['file']}"})
             # drives name covers after the EPUB (covers/<epub stem>.jpg), like every book delivered before bbprod
-            files.append({'stagedPath': f"{O}/covers/{n}.jpg", 'devicePath': f"{d}/covers/{os.path.splitext(r['file'])[0]}.jpg"})
+            files.append({'stagedPath': f"{O}/covers/{n}.jpg", 'devicePath': f"{d}/covers/{covname(n, r)}"})
     print(json.dumps({'ranks': list(rels)[:mx], 'files': files}, ensure_ascii=False, indent=1))
 elif cmd == 'contents':
     listing, old, out = sys.argv[3:6]
@@ -29,10 +32,10 @@ elif cmd == 'contents':
     have = {}
     for l in open(old, encoding='utf-8'):
         f = l.split('\t')[0].strip()
-        if re.match(r'^\d{3}_.*\.epub$', f) and f not in have: have[f] = l.rstrip('\n')
+        if re.match(r'^\d{3,4}_.*\.epub$', f) and f not in have: have[f] = l.rstrip('\n')
     for r in rels.values(): have[r['file']] = r['contents_line']
     lines, missing = [], []
-    for f in sorted(set(names), key=lambda x: (int(x[:3]) if x[:3].isdigit() else 9999, x)):
+    for f in sorted(set(names), key=lambda x: (int(re.match(r'^(\d+)', x).group(1)) if re.match(r'^\d', x) else 99999, x)):
         if f in have: lines.append(have[f])
         else: missing.append(f)
     open(out, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')

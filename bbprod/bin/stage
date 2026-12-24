@@ -32,7 +32,7 @@ im = Image.open('cover/cover.jpg').convert('RGB'); im.thumbnail((390, 600)); im.
 rc = sorted(glob.glob(f'{P}/recent_covers/{L}/*.jpg'), key=os.path.getmtime)
 for old in rc[:-12]: os.remove(old)
 rel = dict(lang=L, rank=N, file=os.path.basename(F), sha=sha, title_line=LINE, fonts=FP, isbn=ISBN, territory=TERR, cover_source=CSRC or 'new design',
-           contents_line=f"{os.path.basename(F)}\t{ISBN}\t{N} {LINE}" + (f" ({TERR})" if TERR else ''), owner=OWNER,
+           contents_line=(f"{os.path.basename(F)}\t{ISBN}\t{LINE.split(' — ')[0]}" if L == 'en' else f"{os.path.basename(F)}\t{ISBN}\t{N} {LINE}") + (f" ({TERR})" if TERR else ''), owner=OWNER,  # english/CONTENTS.txt lines: file, ISBN, title (territory)
            staged_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
 json.dump(rel, open(f'{O}/{N}.release.json', 'w'), ensure_ascii=False, indent=1)
 _uf = f'{P}/usedfonts_{L}.txt'
