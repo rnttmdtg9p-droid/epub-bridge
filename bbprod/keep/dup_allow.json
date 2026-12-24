@@ -1,0 +1,13 @@
+{
+ "_doc": "Narrow DUP exceptions (gate shows them as WARN 'DUP-ALLOWED'). Key: <lang>/<rank>. Only these exact paragraphs; any other repeat still FAILS. Add an entry only after checking that the source edition repeats the same passage.",
+ "ru/556": {
+  "book": "556_Sholom-Aleichem_Menakhem-Mendl_RU.epub «Менахем-Мендл»",
+  "reason": "Epistolary novel: the letters open with fixed formulas. They repeat in our English edition EN 1077 too: 'Firstly, I come to inform you...' c02-c26 (6+7x), 'To my dear, esteemed husband...' 16x c27-c59, 'Firstly, I am writing to let you know...' 17x c27-c59, 'Firstly, I am letting you know...' 16x c28-c60. Checked 2026-12-24 on src/ru/556/src_en, approved by the coordinator.",
+  "paragraphs": [
+   "Во-первых, извещаю тебя, что я, слава Богу, жив и здоров. Дай Бог, чтобы мы всегда слышали друг о друге одно только хорошее, с добрыми вестями, спасением и утешением. Аминь.",
+   "Моему дорогому, почтенному супругу, знаменитому мудрецу, славному учёному, нашему учителю Менахем-Мендлу, да светит свет его!",
+   "Во-первых, извещаю тебя, что мы все, слава Богу, в наилучшем здоровье. Дай Бог услышать то же и о тебе, и никогда не хуже.",
+   "Во-первых, извещаю тебя, что я, благословен Он, жив и здоров. Дай Бог, чтобы мы всегда слышали друг о друге одно только хорошее, с добрыми вестями, спасением и утешением. Аминь!"
+  ]
+ }
+}

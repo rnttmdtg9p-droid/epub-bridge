@@ -10,6 +10,7 @@ Rules (code: origin):
   PORTRAIT  author page credit/alt names someone other than the book's author (200 L'Amuleto 12-14)
   DISCO     discovery-page heading not centred                            (Alex 12-14 03:20)
   DUP       same paragraph (>=120 chars) appears twice                    (ws-export page spill, Cuore)
+            [narrow per-book exceptions in keep/dup_allow.json (lang/rank -> exact paragraphs) warn as DUP-ALLOWED; 12-24 RU 556 Menakhem-Mendl letter formulas, same in EN 1077]
   JOIN      prose paragraph ends mid-word with '-' or starts lowercase after a full stop paragraph (OCR seams) [warn]
   EMPTY     chapter file with < 40 words of prose (dropped text)          [warn unless --strict]
   BOM       U+FEFF / U+2060 anywhere                                       (review-334)
@@ -120,13 +121,18 @@ for n, t in txt.items():
         if not blk or 'text-align:center' not in blk.group(1).replace(' ', ''): F('DISCO', 'discovery heading not centred')
 # DUP / JOIN / EMPTY
 seen = {}
+# narrow per-book DUP exceptions (bbprod/keep/dup_allow.json, key lang/rank; 12-24 Menakhem-Mendl letter formulas)
+_rk = SELF or (re.match(r'^(\d+)_', os.path.basename(EPUB)) or [None, None])[1]
+_daf = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'keep', 'dup_allow.json')
+_dupok = set(json.load(open(_daf, encoding='utf-8')).get(f'{lang}/{int(_rk)}', {}).get('paragraphs', [])) if (_rk and os.path.exists(_daf)) else set()
 for n, t in sorted(xh.items()):
     if re.search(r'/bb-', n) or 'nav' in n: continue
     paras = [strip(p) for p in re.findall(r'<p[^>]*>(.*?)</p>', t, re.S)]
     verse = {strip(p) for p in re.findall(r'<p class="bb-verse"[^>]*>(.*?)</p>', t, re.S)}
     for p in paras:
         if len(p) >= 120:
-            if p in seen and seen[p] != n and p in verse: W('DUP', f'verse refrain in {seen[p]} repeated in {n}: {p[:60]!r}')
+            if p in seen and seen[p] != n and p in _dupok: W('DUP-ALLOWED', f'listed formula repeated in {n}: {p[:60]!r}')
+            elif p in seen and seen[p] != n and p in verse: W('DUP', f'verse refrain in {seen[p]} repeated in {n}: {p[:60]!r}')
             elif p in seen and seen[p] != n: F('DUP', f'paragraph in {seen[p]} repeated in {n}: {p[:60]!r}')
             elif p in seen: W('DUP', f'paragraph repeated in {n} (refrain?): {p[:60]!r}')
             seen.setdefault(p, n)
