@@ -23,7 +23,7 @@ Rules (code: origin):
   COVERFLAT 88%+ of the cover within a few levels of one colour (no art)      (12-24 Sender Blank)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
             [COVERDARK, COVERPALE and COVERSIM warn only for ru 401-553 and 554-649 (12-24 Sholem Aleichem / Feuchtwanger) with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
-            [COVERDARK warns only for en/3594 A Chameleon: cover must match the existing Russian cover, Alex 12-25]
+            [COVERDARK, and COVERSIM against 3596 only, warn for en/3594 A Chameleon: same Russian plum template as 3596; Alex 12-25 asked for the same cover in both languages]
   TITLELANG English page <title> (Chapter/Part/Endnotes...) in a Russian book        (12-24 sci-fi run)
   TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
@@ -184,7 +184,7 @@ if COVER:
         others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER) and not (SELF and os.path.splitext(os.path.basename(o))[0] == SELF)][-8:]
         for o in others:
             d = sum(abs(a - b) for a, b in zip(mine, sig(o))) / len(mine)
-            if d < 22: (W if (_eng and _ru_sf) else F)('COVERSIM', f'colour layout within {d:.0f} of {os.path.basename(o)}' + (' (adapted English cover: check by eye)' if _eng and _ru_sf else ''))
+            if d < 22: (W if ((_eng and _ru_sf) or (_en3594 and os.path.basename(o).startswith('3596'))) else F)('COVERSIM', f'colour layout within {d:.0f} of {os.path.basename(o)}' + (' (adapted English cover: check by eye)' if _eng and _ru_sf else ''))
             elif d < 32: W('COVERSIM', f'close to {os.path.basename(o)} ({d:.0f})')
         def pale(p):   # dominant ground = border strip (outer 6%) light and unsaturated
             im = Image.open(p).convert('HSV').resize((60, 90)); px = list(im.getdata())
