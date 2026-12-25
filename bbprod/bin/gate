@@ -53,7 +53,7 @@ for n, t in xh.items():
         m = re.search(pat, strip(body))
         if m: F('MARK', f'{n}: {m.group(0)!r}')
 # ENGINE
-eng = re.compile(r'\b(FLUX|Krea|Kontext|gpt-image|DALL[·\-]E|DALL·E|Midjourney|OpenAI|Stable Diffusion|SDXL|(?-i:Imagen))\b', re.I)
+eng = re.compile(r'\b((?-i:FLUX)|Krea|(?-i:FLUX[.\d ]*Kontext)|Kontext[ .-]?(?:pro|max|dev)|gpt-image|DALL[·\-]E|DALL·E|Midjourney|OpenAI|Stable Diffusion|SDXL|(?-i:Imagen))\b', re.I)
 for n, t in txt.items():
     m = eng.search(strip(t) if not n.endswith('.css') else '')
     if m: F('ENGINE', f'{n}: {m.group(0)}')
