@@ -23,6 +23,7 @@ Rules (code: origin):
   COVERFLAT 88%+ of the cover within a few levels of one colour (no art)      (12-24 Sender Blank)
   COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
             [COVERDARK, COVERPALE and COVERSIM warn only for ru 401-553 and 554-649 (12-24 Sholem Aleichem / Feuchtwanger) with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
+            [COVERDARK warns only for en/3594 A Chameleon: cover must match the existing Russian cover, Alex 12-25]
   TITLELANG English page <title> (Chapter/Part/Endnotes...) in a Russian book        (12-24 sci-fi run)
   TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
@@ -176,7 +177,8 @@ if COVER:
     _med = tuple(sorted(c[i] for c in _px)[len(_px) // 2] for i in range(3))
     _flat = sum(1 for c in _px if sum((c[i] - _med[i]) ** 2 for i in range(3)) <= 100) / len(_px)
     if _flat >= 0.88: F('COVERFLAT', f'{_flat:.0%} of the cover is one flat colour {_med}: art missing?')
-    if L < 0.35: (W if (_eng and _ru_sf) else F)('COVERDARK', f'mean lightness {L:.2f}' + (' (adapted English cover)' if _eng and _ru_sf else ''))
+    _en3594 = bool(re.match(r'^3594_.*_EN\.epub$', os.path.basename(EPUB)))  # Alex 12-25: same cover as the Russian twin; COVERDARK only
+    if L < 0.35: (W if ((_eng and _ru_sf) or _en3594) else F)('COVERDARK', f'mean lightness {L:.2f}' + (' (adapted English cover)' if _eng and _ru_sf else ''))
     if CDIR:
         mine = sig(COVER); others = sorted(glob.glob(os.path.join(CDIR, '*.jpg')), key=os.path.getmtime)
         others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER) and not (SELF and os.path.splitext(os.path.basename(o))[0] == SELF)][-8:]
