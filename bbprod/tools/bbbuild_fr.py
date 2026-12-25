@@ -452,8 +452,8 @@ open(os.path.join(O,'nav.xhtml'),'w').write(f'''<?xml version="1.0" encoding="UT
 {nav_ol(allnodes)}
 </ol></nav>
 <nav epub:type="landmarks" hidden=""><ol>
-<li><a epub:type="cover" href="text/bb-cover.xhtml">Cubierta</a></li>
-<li><a epub:type="titlepage" href="text/bb-title.xhtml">Portada</a></li>
+<li><a epub:type="cover" href="text/bb-cover.xhtml">Couverture</a></li>
+<li><a epub:type="titlepage" href="text/bb-title.xhtml">Page de titre</a></li>
 {'<li><a epub:type="toc" href="text/bb-contents.xhtml">Table des matières</a></li>' if 'bb-contents' in spine else ''}
 <li><a epub:type="bodymatter" href="text/{first_body}">{E(TITLE)}</a></li>
 </ol></nav>
