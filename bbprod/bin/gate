@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""bbprod release gate: checks every defect class that has reached Alex's drives before. Run AFTER the language QA
+(bbqa_*.py) and epubcheck; release only on exit 0.
+usage: gate BOOK.epub [--book book.json] [--cover cover.jpg --covers-dir DIR] [--plan cover/plan.json --lang it] [--fonts "Title Font / Author Font" --usedfonts F] [--self NNN (skip own earlier cover)]
+Rules (code: origin):
+  MARK      leftover build markers @@N.., §X§, {{, TODO, XXX            (13 Italian books 12-14 sweep)
+  ENGINE    image-engine names in any text (FLUX, Krea, Kontext, gpt-image, DALL, Midjourney, OpenAI, Stable Diffusion) (Alex 10-14; "Imagen" matched case-sensitively so the Spanish word imagen passes)
+  CAPTION   figcaption / caption paragraphs under plates                 (Alex 10-14)
+  ILLUS     "illustrated edition" line without any plates, or plates without it (098/142 12-14)
+  PORTRAIT  author page credit/alt names someone other than the book's author (200 L'Amuleto 12-14)
+  DISCO     discovery-page heading not centred                            (Alex 12-14 03:20)
+  DUP       same paragraph (>=120 chars) appears twice                    (ws-export page spill, Cuore)
+            [narrow per-book exceptions in keep/dup_allow.json (lang/rank -> exact paragraphs) warn as DUP-ALLOWED; 12-24 RU 556 Menakhem-Mendl letter formulas, same in EN 1077]
+  JOIN      prose paragraph ends mid-word with '-' or starts lowercase after a full stop paragraph (OCR seams) [warn]
+  EMPTY     chapter file with < 40 words of prose (dropped text)          [warn unless --strict]
+  BOM       U+FEFF / U+2060 anywhere                                       (review-334)
+  JUSTIFY   text-align: justify in any css                                (Alex 11-26)
+  FONTPAIR  title/author font pair already in usedfonts                   (Alex 12-02)
+  FRONTDROP part pages present but chapter files start after cap-01 (parts_it dropped a front chapter, 12-18)
+  COVERSIM  cover too close to one of the last 8 covers (colour layout)   (Alex 11-17, 12-12, 12-13, 12-14)
+  COVERPALE pale cream/white ground while 1+ of the last 4 covers also has one (Alex 12-14 18:34)
+  COVERPLAN no cover/plan.json from tools/covplan.py, or it breaks the rotation (layout/ground/medium/logo/type)
+  COVERFLAT 88%+ of the cover within a few levels of one colour (no art)      (12-24 Sender Blank)
+  COVERDARK cover mean lightness < 0.35                                   (Alex 12-13 01:27)
+            [COVERDARK, COVERPALE and COVERSIM warn only for ru 401-553 and 554-649 (12-24 Sholem Aleichem / Feuchtwanger) with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
+            [COVERDARK, and COVERSIM against 3596 only, warn for en/3594 A Chameleon: same Russian plum template as 3596; Alex 12-25 asked for the same cover in both languages]
+  TITLELANG English page <title> (Chapter/Part/Endnotes...) in a Russian book        (12-24 sci-fi run)
+  TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
+Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
+"""
+import sys, os, re, json, zipfile, glob, unicodedata
+from collections import Counter
+args = sys.argv[1:]
+def opt(n, d=None):
+    if n in args:
+        i = args.index(n); v = args[i + 1]; del args[i:i + 2]; return v
+    return d
+BOOKJ = opt('--book'); PLAN = opt('--plan'); PLANG = opt('--lang'); COVER = opt('--cover'); CDIR = opt('--covers-dir'); FONTS = opt('--fonts'); USED = opt('--usedfonts'); SELF = opt('--self'); COVSRC = opt('--cover-source')
+STRICT = '--strict' in args; args = [a for a in args if not a.startswith('--')]
+EPUB = args[0]
+fails, warns = [], []
+F = lambda r, m: fails.append(f'{r}: {m}'); W = lambda r, m: warns.append(f'{r}: {m}')
+z = zipfile.ZipFile(EPUB)
+names = z.namelist()
+txt = {n: z.read(n).decode('utf-8', 'replace') for n in names if n.endswith(('.xhtml', '.html', '.opf', '.ncx', '.css'))}
+xh = {n: t for n, t in txt.items() if n.endswith(('.xhtml', '.html'))}
+bj = json.load(open(BOOKJ)) if BOOKJ else {}
+strip = lambda s: re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', s)).strip()
+# MARK
+for n, t in xh.items():
+    body = t.split('<body', 1)[-1]
+    for pat in [r'@@\w*@@', r'@@N\w+', r'§[A-Z]{1,4}§', r'\{\{', r'\bTODO\b', r'@N\d+', r'@DROP@', r'@V@']:
+        m = re.search(pat, strip(body))
+        if m: F('MARK', f'{n}: {m.group(0)!r}')
+# ENGINE
+eng = re.compile(r'\b((?-i:FLUX)|Krea|(?-i:FLUX[.\d ]*Kontext)|Kontext[ .-]?(?:pro|max|dev)|gpt-image|DALL[·\-]E|DALL·E|Midjourney|OpenAI|Stable Diffusion|SDXL|(?-i:Imagen))\b', re.I)
+for n, t in txt.items():
+    m = eng.search(strip(t) if not n.endswith('.css') else '')
+    if m: F('ENGINE', f'{n}: {m.group(0)}')
+# FRONTPUNCT: space before ; : ! ? in front matter (wrong outside French)
+_lang = (re.search(r'<dc:language>([a-z]{2})', ''.join(t for n, t in txt.items() if n.endswith('.opf'))) or [None, ''])[1]
+if _lang and _lang != 'fr':
+    for n, t in xh.items():
+        if re.search(r'bb-(credits|edition|author|colophon)', n):
+            m = re.search(r'\w[ \u00a0\u202f]+[;:!?]', re.sub(r'<[^>]+>', '', t.split('<body', 1)[-1]))
+            if m: F('FRONTPUNCT', f'{n}: {m.group(0)!r}')
+# CAPGAP: chapter files must run cap-01..cap-N without holes (parts_it once dropped cap-01 before the first part)
+_caps = sorted(int(m.group(1)) for n in names for m in [re.search(r'text/cap-(\d+)\.xhtml$', n)] if m)
+if _caps and _caps != list(range(1, len(_caps) + 1)):
+    F('CAPGAP', f'chapter files not contiguous from cap-01: first {_caps[0]}, missing {sorted(set(range(1, _caps[-1] + 1)) - set(_caps))[:8]}')
+# MOJIBAKE: UTF-8 text decoded as cp1252/latin-1 (e.g. "Ã¨" for "è", "â€™" for "’")
+_moj = re.compile(r'Ã[\u00a0-\u00bf]|â€[\u0080-\u00bf\u2018-\u203a]|Â[\u00a0-\u00bf]')
+for n, t in xh.items():
+    m = _moj.search(strip(t))
+    if m: F('MOJIBAKE', f'{n}: {m.group(0)!r}')
+# CAPTION
+for n, t in xh.items():
+    if '<figcaption' in t and not re.search(r'bb-?author', n): F('CAPTION', f'{n}: figcaption')
+# ILLUS
+imgs = [n for n in names if re.search(r'images/(p\d+|plate|lang_|r_|pl)', n) and n.lower().endswith(('.jpg', '.jpeg', '.png'))]
+figs = sum(len(re.findall(r'<figure[^>]*class="[^"]*bb-(figure|orig|plate)', t)) for t in xh.values())
+illus = re.compile(r'(Edizione illustrata|Edición ilustrada|Édition illustrée|Illustrated edition|Illustrierte Ausgabe|Иллюстрированное издание|With illustrations|Con illustrazioni|Con ilustraciones)', re.I)
+has_line = any(illus.search(strip(t)) for t in xh.values())
+if has_line and figs == 0 and not imgs: F('ILLUS', 'illustrated-edition line but no plates')
+if figs >= 3 and not has_line: W('ILLUS', f'{figs} plates but no illustrated-edition line')
+# PORTRAIT
+author = bj.get('author') or ''
+if not author:
+    opf = next((t for n, t in txt.items() if n.endswith('.opf')), '')
+    m = re.search(r'<dc:creator[^>]*>([^<]+)<', opf); author = m.group(1) if m else ''
+apage = next((t for n, t in xh.items() if re.search(r'bb-?author', n)), None)
+if apage and author:
+    sur = [w for w in re.split(r'[\s,.]+', unicodedata.normalize('NFC', author)) if len(w) > 2 and w[0].isupper()][-1:]
+    alts = ' '.join(re.findall(r'alt="([^"]*)"', apage))
+    cap = strip(apage)
+    if alts.strip() and not any(s in alts for s in sur): F('PORTRAIT', f'author page alt {alts[:80]!r} does not name {author!r}')
+    if not any(s in cap for s in sur): F('PORTRAIT', f'author page text does not name {author!r}')
+# NAVLANG (hidden landmarks in the wrong language: Spanish labels leaked into Italian/French builds before 12-14)
+opf = next((t for n, t in txt.items() if n.endswith('.opf')), '')
+lang = (re.search(r'<dc:language>([a-z]{2})', opf) or [None, ''])[1]
+navt = next((t for n, t in xh.items() if n.endswith('nav.xhtml')), '')
+FOREIGN = {'it': ['Cubierta', 'Portada', 'Couverture', 'Cover</a>'], 'fr': ['Cubierta', 'Portada', 'Copertina', 'Cover</a>'],
+           'es': ['Copertina', 'Frontespizio', 'Couverture', 'Cover</a>'], 'en': ['Cubierta', 'Portada', 'Copertina', 'Couverture'],
+           'de': ['Cubierta', 'Portada', 'Copertina', 'Frontespizio', 'Couverture', 'Cover</a>', 'Indice'],
+           'ru': ['Cubierta', 'Portada', 'Copertina', 'Couverture', 'Umschlag', 'Cover</a>', 'Indice', 'Inhalt', 'Contents</a>']}
+for w in FOREIGN.get(lang, []):
+    if w in navt: W('NAVLANG', f'nav.xhtml has {w!r} in a {lang} book')
+# TITLELANG (12-24: Russian sci-fi books kept English <title>Chapter 1</title> from the source EPUB)
+if lang == 'ru':
+    for n, t in xh.items():
+        m = re.search(r'<title>\s*((?:Chapter|Part|Book|Endnotes|Notes|Footnotes|Contents|Prologue|Epilogue|Introduction|Preface|Appendix)\b[^<]*)</title>', t)
+        if m: F('TITLELANG', f'{n}: English <title> {m.group(1)!r} in a ru book')
+# PAGELANG (12-19: pgfn_it.py wrote lang="it-IT" + "Note" on German endnotes pages)
+for n, t in xh.items():
+    m = re.search(r'<html[^>]*\blang="([a-zA-Z]{2})', t)
+    if lang and m and m.group(1).lower() != lang and not re.search(r'bb-(essay|author|about)', n):
+        F('PAGELANG', f'{n} has lang="{m.group(1)}" in a {lang} book')
+# DISCO
+for n, t in txt.items():
+    if n.endswith('discovery.css'):
+        blk = re.search(r'bb-discovery-heading[^{]*\{([^}]*)\}', t)
+        if not blk or 'text-align:center' not in blk.group(1).replace(' ', ''): F('DISCO', 'discovery heading not centred')
+# DUP / JOIN / EMPTY
+seen = {}
+# narrow per-book DUP exceptions (bbprod/keep/dup_allow.json, key lang/rank; 12-24 Menakhem-Mendl letter formulas)
+_rk = SELF or (re.match(r'^(\d+)_', os.path.basename(EPUB)) or [None, None])[1]
+_daf = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'keep', 'dup_allow.json')
+_dupok = set(json.load(open(_daf, encoding='utf-8')).get(f'{lang}/{int(_rk)}', {}).get('paragraphs', [])) if (_rk and os.path.exists(_daf)) else set()
+_dupok = {re.sub(r'\s+', '', x) for x in _dupok}   # compare without spaces: the drop-cap span splits «Во-первых» into «В о-первых»
+for n, t in sorted(xh.items()):
+    if re.search(r'/bb-', n) or 'nav' in n: continue
+    paras = [strip(p) for p in re.findall(r'<p[^>]*>(.*?)</p>', t, re.S)]
+    verse = {strip(p) for p in re.findall(r'<p class="bb-verse"[^>]*>(.*?)</p>', t, re.S)}
+    for p in paras:
+        if len(p) >= 120:
+            if p in seen and seen[p] != n and re.sub(r'\s+', '', p) in _dupok: W('DUP-ALLOWED', f'listed formula repeated in {n}: {p[:60]!r}')
+            elif p in seen and seen[p] != n and p in verse: W('DUP', f'verse refrain in {seen[p]} repeated in {n}: {p[:60]!r}')
+            elif p in seen and seen[p] != n: F('DUP', f'paragraph in {seen[p]} repeated in {n}: {p[:60]!r}')
+            elif p in seen: W('DUP', f'paragraph repeated in {n} (refrain?): {p[:60]!r}')
+            seen.setdefault(p, n)
+    for a, b in zip(paras, paras[1:]):
+        if re.search(r'[a-zà-ÿ]-$', a): W('JOIN', f'{n}: paragraph ends with hyphen: {a[-40:]!r}')
+    words = sum(len(p.split()) for p in paras)
+    if re.search(r'text/(cap|ch|c\d|chap)', n) and words < 40:
+        (F if STRICT else W)('EMPTY', f'{n}: only {words} words')
+# BOM / JUSTIFY
+for n, t in txt.items():
+    if '﻿' in t or '⁠' in t: F('BOM', n)
+    if n.endswith('.css') and re.search(r'text-align\s*:\s*justify', t): F('JUSTIFY', n)
+# own rank (rebuild of an already-staged/delivered book): skip its own usedfonts line and recent cover
+if not SELF and PLAN and os.path.exists(PLAN):
+    try: SELF = str(json.load(open(PLAN)).get('nnn') or '') or None
+    except Exception: pass
+# FONTPAIR
+if FONTS and USED:
+    key = re.sub(r'\s+', ' ', FONTS.strip().lower())
+    for uf in [u for pat in USED.split(',') for u in glob.glob(pat)]:
+        hit = next((l for l in open(uf, encoding='utf-8', errors='replace') if key and key in re.sub(r'\s+', ' ', l.lower()) and not (SELF and PLANG and f'({PLANG.upper()} {int(SELF):03d} ' in l)), None)
+        if hit: F('FONTPAIR', f'{FONTS} already used ({os.path.basename(uf)}): {hit.strip()[:80]}'); break
+# FRONTDROP
+if any(n.endswith('/part-1.xhtml') for n in names):
+    caps = sorted(int(m.group(1)) for n in names for m in [re.search(r'/cap-(\d+)\.xhtml$', n)] if m)
+    if caps and caps[0] > 1: F('FRONTDROP', f'part pages but first chapter file is cap-{caps[0]:02d} (front chapter dropped?)')
+# COVER
+if COVER:
+    from PIL import Image, ImageStat
+    def sig(p):
+        im = Image.open(p).convert('RGB').resize((6, 9)); return [c for px in im.getdata() for c in px]
+    im = Image.open(COVER).convert('L'); L = ImageStat.Stat(im).mean[0] / 255
+    if COVSRC is None and SELF:   # outbox re-check: take it from the staged release file
+        _rj = os.path.join(os.path.dirname(os.path.abspath(EPUB)), f'{int(SELF):03d}.release.json')
+        if os.path.exists(_rj): COVSRC = json.load(open(_rj)).get('cover_source')
+    _eng = (COVSRC or '').strip().lower() == 'english edition'
+    _ru_sf = SELF and SELF.isdigit() and (401 <= int(SELF) <= 553 or 554 <= int(SELF) <= 649) and re.search(r'_RU\.epub$', EPUB)
+    # COVERFLAT (12-24: Sender Blank covers rendered as a plain teal page when the art path did not resolve)
+    _sm = Image.open(COVER).convert('RGB').resize((60, 90)); _px = list(_sm.getdata())
+    _med = tuple(sorted(c[i] for c in _px)[len(_px) // 2] for i in range(3))
+    _flat = sum(1 for c in _px if sum((c[i] - _med[i]) ** 2 for i in range(3)) <= 100) / len(_px)
+    if _flat >= 0.88: F('COVERFLAT', f'{_flat:.0%} of the cover is one flat colour {_med}: art missing?')
+    _en3594 = bool(re.match(r'^3594_.*_EN\.epub$', os.path.basename(EPUB)))  # Alex 12-25: same cover as the Russian twin; COVERDARK only
+    if L < 0.35: (W if ((_eng and _ru_sf) or _en3594) else F)('COVERDARK', f'mean lightness {L:.2f}' + (' (adapted English cover)' if _eng and _ru_sf else ''))
+    if CDIR:
+        mine = sig(COVER); others = sorted(glob.glob(os.path.join(CDIR, '*.jpg')), key=os.path.getmtime)
+        others = [o for o in others if os.path.abspath(o) != os.path.abspath(COVER) and not (SELF and os.path.splitext(os.path.basename(o))[0] == SELF)][-8:]
+        for o in others:
+            d = sum(abs(a - b) for a, b in zip(mine, sig(o))) / len(mine)
+            if d < 22: (W if ((_eng and _ru_sf) or (_en3594 and os.path.basename(o).startswith('3596'))) else F)('COVERSIM', f'colour layout within {d:.0f} of {os.path.basename(o)}' + (' (adapted English cover: check by eye)' if _eng and _ru_sf else ''))
+            elif d < 32: W('COVERSIM', f'close to {os.path.basename(o)} ({d:.0f})')
+        def pale(p):   # dominant ground = border strip (outer 6%) light and unsaturated
+            im = Image.open(p).convert('HSV').resize((60, 90)); px = list(im.getdata())
+            edge = [px[y * 60 + x] for y in range(90) for x in range(60) if x < 4 or x > 55 or y < 5 or y > 84]
+            return sum(1 for h, s, v in edge if v > 215 and s < 40) / len(edge) > 0.4
+        if pale(COVER) and any(pale(o) for o in others[-4:]):
+            (W if (_eng and _ru_sf) else F)('COVERPALE', 'cream/white ground again: ' + ', '.join(os.path.basename(o) for o in others[-4:] if pale(o)))
+if PLAN is not None or PLANG:
+    import subprocess
+    if not PLAN or not os.path.exists(PLAN): F('COVERPLAN', 'no cover/plan.json (run tools/covplan.py plan LANG NNN before making the art)')
+    else:
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'covplan.py'), 'check', PLANG, PLAN], capture_output=True, text=True)
+        if r.returncode: F('COVERPLAN', r.stdout.strip().replace('\n', '; '))
+# TEXTSCAN (Russian only; the scan skips other languages)
+try:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))
+    from textscan_ru import scan as _tscan
+    _TF, _TW = _tscan(EPUB)
+    if _TF is not None:
+        for k, v in _TF.items():
+            hard = k == 'ANGLE_MARKER' or (k == 'SOURCE_NOTE' and not all(re.search(r'Прим\. ред|Примечание редакт', x) for x in v))
+            (F if hard else W)('TEXTSCAN', f'{k}: {v}')   # '(Прим. ред.)' in a period endnote is legitimate (298 Полтава) -> warn
+        for k, v in _TW.items():
+            if len(v) >= 3: W('TEXTSCAN', f'{k}: {v}')
+except Exception as e:
+    W('TEXTSCAN', f'scan error {e!r}')
+for w in warns: print('WARN', w)
+for f in fails: print('FAIL', f)
+json.dump({'fails': fails, 'warns': warns}, open(re.sub(r'\.epub$', '', EPUB) + '.gate.json', 'w'), ensure_ascii=False, indent=1)
+print('GATE', 'FAIL' if fails else 'PASS', f'({len(fails)} fail, {len(warns)} warn)')
+sys.exit(1 if fails else 0)

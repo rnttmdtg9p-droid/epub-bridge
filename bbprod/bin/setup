@@ -1,0 +1,15 @@
+#!/bin/bash
+# bbprod setup: make a work dir W that every legacy tool expects (W/tools, W/tpl*, W/keep/1397/book.json, W/b/<book>)
+# usage: bbprod/bin/setup [/home/user/W]      (idempotent; run at the start of every new thread)
+set -e
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd); W=${1:-/home/user/W}
+mkdir -p "$W/b" "$W/keep"
+for d in tools tpl tpl_en tpl_es tpl_fr tpl_it tpl_de tpl_ru; do [ -e "$W/$d" ] || ln -s "$R/$d" "$W/$d"; done
+[ -e "$W/keep/1397" ] || ln -s "$R/keep/1397" "$W/keep/1397"
+# legacy recipes read ../es039/src/css/local.css (gwrite*) and ../fr071/cfg.json (itprep, cfg copies)
+for d in es039 fr071; do [ -e "$W/b/$d" ] || ln -s "$R/keep/b/$d" "$W/b/$d"; done
+[ -d "$R/tpl/OEBPS/css" ] || echo "WARNING: $R/tpl/OEBPS missing - re-extract bbprod_latest.tgz"
+pip install -q fonttools brotli lxml pillow rapidfuzz gradio_client 2>/dev/null || true
+if ! ls /home/user/epubcheck*/epubcheck.jar /usr/local/lib/python3*/dist-packages/epubcheck/epubcheck.jar >/dev/null 2>&1; then pip install -q epubcheck || true; fi
+which tesseract >/dev/null || echo "note: tesseract not installed (only needed for local OCR; vision OCR uses the API)"
+echo "W=$W ready; tools -> $R/tools. Queue: $R/bin/q  Gate: $R/bin/gate  Stage: $R/bin/stage"
