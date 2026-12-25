@@ -10,7 +10,7 @@ a = sys.argv[1:]
 def opt(n, d=None):
     if n in a: i = a.index(n); v = a[i+1]; del a[i:i+2]; return v
     return d
-ISBN = opt('--isbn', None); TERR = opt('--territory', ''); CSRC = opt('--cover-source', ''); REBUILD = '--rebuild' in a; a = [x for x in a if x != '--rebuild']
+ISBN = opt('--isbn', None); TERR = opt('--territory', '').strip().removeprefix('(').removesuffix(')'); CSRC = opt('--cover-source', ''); REBUILD = '--rebuild' in a; a = [x for x in a if x != '--rebuild']
 L, N, F, LINE, FP, OWNER = a[:6]; N = f'{int(N):03d}'
 P = os.environ.get('BBP', '/mnt/project-files/production'); BIN = os.path.dirname(os.path.abspath(__file__)); T = os.path.join(BIN, '..', 'tools')
 DEF_ISBN = {'it': '978-0-00-000000-2 (provvisorio)', 'es': '978-0-00-000000-2 (provisional)', 'fr': '978-0-00-000000-2 (provisoire)',
