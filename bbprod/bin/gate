@@ -4,7 +4,7 @@
 usage: gate BOOK.epub [--book book.json] [--cover cover.jpg --covers-dir DIR] [--plan cover/plan.json --lang it] [--fonts "Title Font / Author Font" --usedfonts F] [--self NNN (skip own earlier cover)]
 Rules (code: origin):
   MARK      leftover build markers @@N.., §X§, {{, TODO, XXX            (13 Italian books 12-14 sweep)
-  ENGINE    image-engine names in any text (FLUX, Krea, Kontext, gpt-image, DALL, Midjourney, OpenAI, Stable Diffusion) (Alex 10-14)
+  ENGINE    image-engine names in any text (FLUX, Krea, Kontext, gpt-image, DALL, Midjourney, OpenAI, Stable Diffusion) (Alex 10-14; "Imagen" matched case-sensitively so the Spanish word imagen passes)
   CAPTION   figcaption / caption paragraphs under plates                 (Alex 10-14)
   ILLUS     "illustrated edition" line without any plates, or plates without it (098/142 12-14)
   PORTRAIT  author page credit/alt names someone other than the book's author (200 L'Amuleto 12-14)
@@ -53,7 +53,7 @@ for n, t in xh.items():
         m = re.search(pat, strip(body))
         if m: F('MARK', f'{n}: {m.group(0)!r}')
 # ENGINE
-eng = re.compile(r'\b(FLUX|Krea|Kontext|gpt-image|DALL[·\-]E|DALL·E|Midjourney|OpenAI|Stable Diffusion|SDXL|Imagen)\b', re.I)
+eng = re.compile(r'\b(FLUX|Krea|Kontext|gpt-image|DALL[·\-]E|DALL·E|Midjourney|OpenAI|Stable Diffusion|SDXL|(?-i:Imagen))\b', re.I)
 for n, t in txt.items():
     m = eng.search(strip(t) if not n.endswith('.css') else '')
     if m: F('ENGINE', f'{n}: {m.group(0)}')
