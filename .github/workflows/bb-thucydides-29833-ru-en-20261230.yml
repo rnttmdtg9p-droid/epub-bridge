@@ -1,0 +1,87 @@
+name: Thucydides 29833 Claude translations
+on:
+  push:
+    branches: ['bb-thucydides-29833-ru-en-20261230']
+    paths: ['.github/workflows/bb-thucydides-29833-ru-en-20261230.yml']
+permissions: {}
+jobs:
+  translate:
+    if: github.repository == 'rnttmdtg9p-droid/epub-bridge' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - name: Translate pinned Greek text with Claude
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+        shell: python
+        run: |
+          import hashlib,re,json,urllib.request as u,urllib.error,time,subprocess,os,concurrent.futures,pathlib
+          P=pathlib.Path
+          raw=u.urlopen('https://www.gutenberg.org/cache/epub/29833/pg29833.txt',timeout=45).read()
+          assert hashlib.sha256(raw).hexdigest()=='254b1b8db9807572a296f43557c90ec443b5b9ca7dcc146bd8f948d051bf6547'
+          lines=raw.decode('utf-8-sig').splitlines()
+          units={}
+          for book,block,sep,num in [('I',lines[90:3068],'.',146),('II',lines[3078:5471],'.',103),('N',lines[5510:5529],')',4)]:
+           pieces=re.split('(?m)^([0-9]+)'+re.escape(sep)+' *','\n'.join(block))
+           assert list(map(int,pieces[1::2]))==list(range(1,num+1))
+           for k,v in zip(pieces[1::2],pieces[2::2]):units[book+k]=re.sub(r'(?<!\n)\n(?!\n)',' ',v.strip())
+          chunks=[];d={}
+          for k,v in units.items():
+           if d and (len(v)+sum(map(len,d.values()))>10800 or k in ['II1','N1']):chunks.append(d);d={}
+           d[k]=v
+          chunks.append(d)
+          print('source verified',len(units),len(chunks),flush=True)
+          
+          P('public.crt').write_text("""-----BEGIN CERTIFICATE-----
+          MIIEBTCCAm2gAwIBAgIUNBO0Ab9k6a3pKUnDLwOnJxl/LO8wDQYJKoZIhvcNAQEL
+          BQAwEjEQMA4GA1UEAwwHQkIyOTgzMzAeFw0yNjEyMzAyMzMyMzRaFw0yNzAxMTMy
+          MzMyMzRaMBIxEDAOBgNVBAMMB0JCMjk4MzMwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQChoec5fBQEo/ypdEkcc06Awr1WLbaJJEngxA3FrR2ptWACESxS
+          IcpVcbO/Z5OHV7l2k60uXaXI3UEYQrM2XASmuXSQA2UVVa2paDi5W2w4pc1VR8PR
+          tvRPxltpYI2sQzql6mvh9rFXty0plt6n5FdPykTLR/5Fy0etf2v+3joCN/hGhdkT
+          SeuvB6w/o3F66QPU8G03Vwvfiu3f8FrUkUnfDchjfIFJ9+czp8GuORaE4GCBBWM8
+          38F9wqlT4kJ6jmRi3dT3hB4wJgKUGqdYpw1JoBDXFbdo+XWf/+NUKq3rH0pyG5UH
+          wMk7aOFzrott7YMSuL1JaoG+m77x8ZC6YNyOYV0L+S+FIBUUcttm8JeK8HIlgYBQ
+          MCDGXzUsIUudbjvd1lwxklaxUBnrfFd1WYwKpBxfZZv7qBlpbIac4+U3nwb+zlu7
+          7bXqC2vXKIuUaQ5znDZzhoFEFFuCz3bx9zAdS+J63YLLR7g51o0A7Vh7YrQbH3r6
+          Ic5kcfUYPrp0PqUCAwEAAaNTMFEwHQYDVR0OBBYEFBQ8uug57RqLUhQSvzHEwPxT
+          AjjLMB8GA1UdIwQYMBaAFBQ8uug57RqLUhQSvzHEwPxTAjjLMA8GA1UdEwEB/wQF
+          MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAHyuBuM/7JV16GkC6qTA6QmsHzJfyQbr
+          Uezm7jvXnaVayXXuUq6UKkRgEh9bkTiQKu3lXbR3Gp58roEW+TiYz3mwjKPhVXs/
+          27mWADxTu7AbOenL/tK08v66sWhESmrfACOGujiq9ipoZomFTIy6Ah4oW+OTidqi
+          oeMNEqDsLBWcO1N2chOynaUbh6418onB4qYeQ7KmDivOEqxY+uy1ExZ9BShpaOjL
+          s8mPxyXisXh9qGil4x+0PgrHorqdT7HVZn8K5opHj2/uGWZDW/U7OQHifY8/x2gC
+          OFYsJoJDfEhtlgJ/5RYv7VKSukNaq3JmdfVyrbFJbuXkrJHZsDD7ShDrPzly7Eks
+          tZSoQ4xX+QZWxORXayO5z61188f7Kios0wlSPfTRdstSNOA4TBTHuU7Jb32N2h9d
+          QeePAUPBTrpQGAiu9rO9lbj9b7nNjFLaNabDPdy97ZTmHTCklaXdcSsQlOSh9Ujd
+          8HlUHW1i89bOpr5nVp85iMVYnR6Ms10ExQ==
+          -----END CERTIFICATE-----
+          """)
+          headers={'x-api-key':os.environ['ANTHROPIC_API_KEY'],'anthropic-version':'2023-06-01','content-type':'application/json'}
+          if os.getenv('ANTHROPIC_WORKSPACE_ID'):headers['anthropic-workspace-id']=os.environ['ANTHROPIC_WORKSPACE_ID']
+          def dump(a):return json.dumps(a,ensure_ascii=False).encode()
+          def one(pair):
+           lang,i=pair
+           prompt="""Translate every supplied Greek passage in full from I. Zervos's Greek Thucydides Vol I into """+lang+""". Produce polished literary historical prose with clear syntax and consistent classical names. Preserve all details, speeches, shifts of speaker, quoted verse, paragraph breaks, square-bracket additions, (1) through (4) note calls and numbers. No summaries, invented headings, annotations or omissions. N keys are notes. Return ONLY a JSON object, same keys in order, each value a complete translated string without the section number. Use standard forms such as Athens, Lacedaemonians, Corcyra, Potidaea, Plataea, Pericles in English and Афины, лакедемоняне, Керкира, Потидея, Платеи, Перикл in Russian.\n"""+dump(chunks[i]).decode()
+           req=u.Request('https://api.anthropic.com/v1/messages',data=dump(dict(model='claude-sonnet-5-5',max_tokens=16000,messages=[dict(role='user',content=prompt)])),headers=headers)
+           for attempt in range(6):
+            try:
+             with u.urlopen(req,timeout=520) as res:reply=json.load(res)
+             break
+            except urllib.error.HTTPError as e:
+             print(lang,i,e.code,[x for x in ['credit balance','model','billing','workspace','permission','rate limit'] if x in str(e.reason).lower()],flush=True)
+             if e.code not in (429,529,503) or attempt==5:raise
+             time.sleep(min(120,15*2**attempt))
+           name=lang+str(i)
+           subprocess.run(['openssl','cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out',name+'.enc','public.crt'],input=dump(reply),check=True)
+           print(name,reply['model'],reply['stop_reason'],reply['usage']['output_tokens'],flush=True)
+          one(('English',0))
+          with concurrent.futures.ThreadPoolExecutor(4) as ex:
+           list(ex.map(one,[(l,i) for i in range(len(chunks)) for l in ('Russian','English') if (l,i)!=('English',0)]))
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encrypted-29833
+          path: '*.enc'
+          retention-days: 5
