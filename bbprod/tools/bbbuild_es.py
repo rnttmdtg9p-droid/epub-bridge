@@ -21,6 +21,7 @@ O=os.path.join(B,'OEBPS')
 for x in ['META-INF','OEBPS/text','OEBPS/images','OEBPS/fonts','OEBPS/css']: os.makedirs(os.path.join(B,x))
 NOISBN=bool(M.get('no_isbn')) or not M.get('isbn')   # 2027-01-01: new books carry no ISBN; PRN (Mac AGENTS.md) or a PRN request
 PRN=M.get('prn')
+PY=str(M.get('pub_year','2026'))
 ISBN=('' if NOISBN else M['isbn'].replace('-','')); ISBN_H=('' if NOISBN else (M.get('isbn_h') or M['isbn']))
 PRN_LINE=(f'PRN prn:book:{PRN}' if PRN else 'Sin ISBN; PRN solicitado')
 ISBN_NOTE=' (ISBN provisional, se sustituirá)' if M.get('isbn_provisional') else ''
@@ -499,9 +500,9 @@ open(os.path.join(O,'content.opf'),'w').write(f'''<?xml version="1.0" encoding="
 <meta refines="#cr1" property="file-as">{E(M['author_file_as'])}</meta>
 {contrib}<dc:language>{LANG}</dc:language>
 <dc:publisher>Boundary Bay Publishing</dc:publisher>
-<dc:date>{M.get('date','2026-11-10')}</dc:date>
+<dc:date>{M.get('date',PY+'-01-01' if PY!='2026' else '2026-11-10')}</dc:date>
 <dc:source>{E(M['source_dc'])}</dc:source>
-<dc:rights>{E(M.get('rights_dc','Texto de dominio público. Ilustración de cubierta, diseño y aparato editorial © 2026 Boundary Bay Publishing.'))}</dc:rights>
+<dc:rights>{E(M.get('rights_dc','Texto de dominio público. Ilustración de cubierta, diseño y aparato editorial © '+PY+' Boundary Bay Publishing.'+((' '+re.sub('<[^>]+>','',M['territory'])) if M.get('territory') else '')))}</dc:rights>
 <dc:description>{E(M['description'])}</dc:description>
 {subj}<meta property="dcterms:modified">{NOW}</meta>
 <meta property="belongs-to-collection" id="coll">Boundary Bay Classics — Colección Española</meta>
