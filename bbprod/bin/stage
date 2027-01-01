@@ -15,7 +15,22 @@ L, N, F, LINE, FP, OWNER = a[:6]; N = f'{int(N):03d}'
 P = os.environ.get('BBP', '/mnt/project-files/production'); BIN = os.path.dirname(os.path.abspath(__file__)); T = os.path.join(BIN, '..', 'tools')
 DEF_ISBN = {'it': '978-0-00-000000-2 (provvisorio)', 'es': '978-0-00-000000-2 (provisional)', 'fr': '978-0-00-000000-2 (provisoire)',
             'en': '978-0-00-000000-2', 'de': '978-0-00-000000-2 (vorläufig)', 'ru': '978-0-00-000000-2 (предварительный)'}
+ISBN0 = ISBN
 ISBN = ISBN or DEF_ISBN.get(L, '978-0-00-000000-2')
+try: _bk = json.load(open('book.json'))
+except Exception: _bk = {}
+try: _row = json.load(open(f"{os.environ.get('BBQ', '/mnt/project-files/production/queue')}/{L}/{int(N):03d}.json"))
+except Exception: _row = {}
+# 2027-01-01: new books carry no ISBN (Mac AGENTS.md + PRN/). CONTENTS gets the PRN if assigned, else the book's urn:uuid.
+if ISBN0 is None and (_bk.get('no_isbn') or not _bk.get('isbn') or _row.get('identifier') == 'PRN_REQUEST_NO_ISBN'):
+    if _bk.get('isbn') and not _bk.get('no_isbn'): sys.exit('STAGE REFUSED: queue row says no ISBN (PRN) but book.json has an isbn')
+    import zipfile as _z
+    _opf = next(_z.ZipFile(F).read(n).decode() for n in _z.ZipFile(F).namelist() if n.endswith('.opf'))
+    _m = re.search(r'prn:book:\d+', _opf) or re.search(r'urn:uuid:[0-9a-f-]{36}', _opf)
+    if not _m: sys.exit('STAGE REFUSED: no-ISBN book has neither prn:book nor urn:uuid in the OPF')
+    if re.search(r'978-?0-?00-?000000-?2|9780000000002', _opf): sys.exit('STAGE REFUSED: placeholder ISBN in a no-ISBN book')
+    ISBN = _m.group(0)
+DRIVE = _row.get('drive_folder', '')
 if not re.match(rf'^{N}_[A-Za-z].*_{L.upper()}\.epub$', os.path.basename(F)):
     sys.exit(f'STAGE REFUSED: file name must be {N}_Author_Title_{L.upper()}.epub (got {os.path.basename(F)})')
 r = subprocess.run([sys.executable, os.path.join(BIN, 'gate'), F, '--book', 'book.json', '--cover', 'cover/cover.jpg',
@@ -31,7 +46,7 @@ from PIL import Image
 im = Image.open('cover/cover.jpg').convert('RGB'); im.thumbnail((390, 600)); im.save(f'{P}/recent_covers/{L}/{N}.jpg', quality=85)
 rc = sorted(glob.glob(f'{P}/recent_covers/{L}/*.jpg'), key=os.path.getmtime)
 for old in rc[:-12]: os.remove(old)
-rel = dict(lang=L, rank=N, file=os.path.basename(F), sha=sha, title_line=LINE, fonts=FP, isbn=ISBN, territory=TERR, cover_source=CSRC or 'new design',
+rel = dict(lang=L, rank=N, file=os.path.basename(F), sha=sha, title_line=LINE, fonts=FP, isbn=ISBN, territory=TERR, cover_source=CSRC or 'new design', drive_folder=DRIVE,
            contents_line=(f"{os.path.basename(F)}\t{ISBN}\t{LINE.split(' — ')[0]}" if L == 'en' else f"{os.path.basename(F)}\t{ISBN}\t{N} {LINE}") + (f" ({TERR})" if TERR else ''), owner=OWNER,  # english/CONTENTS.txt lines: file, ISBN, title (territory)
            staged_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
 json.dump(rel, open(f'{O}/{N}.release.json', 'w'), ensure_ascii=False, indent=1)

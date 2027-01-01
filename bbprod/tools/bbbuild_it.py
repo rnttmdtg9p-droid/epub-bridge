@@ -19,7 +19,10 @@ B=os.path.join(H,'epub'); shutil.rmtree(B,ignore_errors=True)
 SRC=os.path.join(H,'_src'); shutil.rmtree(SRC,ignore_errors=True)
 O=os.path.join(B,'OEBPS')
 for x in ['META-INF','OEBPS/text','OEBPS/images','OEBPS/fonts','OEBPS/css']: os.makedirs(os.path.join(B,x))
-ISBN=M['isbn'].replace('-',''); ISBN_H=M.get('isbn_h') or M['isbn']
+NOISBN=bool(M.get('no_isbn')) or not M.get('isbn')   # 2027-01-01: new books carry no ISBN; PRN (Mac AGENTS.md) or a PRN request
+PRN=M.get('prn')
+ISBN=('' if NOISBN else M['isbn'].replace('-','')); ISBN_H=('' if NOISBN else (M.get('isbn_h') or M['isbn']))
+PRN_LINE=(f'PRN prn:book:{PRN}' if PRN else 'Senza ISBN; PRN richiesto')
 ISBN_NOTE=' (ISBN provvisorio, da sostituire)' if M.get('isbn_provisional') else ''
 BOOK_UUID=str(uuid.uuid5(uuid.NAMESPACE_URL,'boundarybay:es:'+M['title']+':'+M['author']))
 NOW=datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -173,7 +176,7 @@ terr=f'<p class="bb-territory">{M["territory"]}</p>\n' if M.get('territory') els
 doc('bb-edition','bb-edition.xhtml',page('Nota sull’edizione',f'''<section class="bb-edition" epub:type="copyright-page">
 <h1 class="bb-front-heading" id="edition">Nota sull’edizione</h1>
 {terr}{M['edition_html']}
-<p>ISBN {ISBN_H} (libro digitale){ISBN_NOTE}</p>
+{('<p>'+PRN_LINE+'</p>') if NOISBN else f'''<p>ISBN {ISBN_H} (libro digitale){ISBN_NOTE}</p>'''}
 <p>Boundary Bay Classics · Collana italiana<br/>Boundary Bay Publishing<br/><a href="https://boundarybaypublishing.com">boundarybaypublishing.com</a></p>
 </section>''','bb-front bb-edition-page'))
 front.append(('Nota sull’edizione','text/bb-edition.xhtml#edition'))
@@ -410,8 +413,8 @@ doc('bb-colophon','bb-colophon.xhtml',page('Colophon',f'''<section class="bb-col
 <p>{E(AUTHOR)}<br/><strong>{E(TITLE)}</strong></p>
 {col}<p>Pubblicato da Boundary Bay Publishing<br/>nella collana Boundary Bay Classics · Collana italiana</p>
 <p>Composto in Spectral e Mulish</p>
-<p>ISBN {ISBN_H}{ISBN_NOTE}</p>
-<p>2026</p>
+{('<p>'+PRN_LINE+'</p>') if NOISBN else f'''<p>ISBN {ISBN_H}{ISBN_NOTE}</p>'''}
+<p>{M.get('pub_year','2026')}</p>
 </section>''','bb-front bb-colophon-page'))
 back=[('Fonti e crediti','text/bb-credits.xhtml#credits'),('Perché leggere i classici?','text/bb-afterword.xhtml#afterword'),('Colophon','text/bb-colophon.xhtml')]
 
@@ -491,8 +494,7 @@ open(os.path.join(O,'content.opf'),'w').write(f'''<?xml version="1.0" encoding="
 <package xmlns="http://www.idpf.org/2007/opf" prefix="onix: http://www.editeur.org/ONIX/book/codelists/current.html#" version="3.0" unique-identifier="bookid" xml:lang="{LANG}">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="bookid">urn:uuid:{BOOK_UUID}</dc:identifier>
-<dc:identifier id="isbn">{ISBN}</dc:identifier>
-<meta refines="#isbn" property="identifier-type" scheme="onix:codelist5">15</meta>
+{(('<dc:identifier id="bb-prn">prn:book:'+str(PRN)+'</dc:identifier>\n<meta refines="#bb-prn" property="identifier-type" scheme="onix:codelist5">01</meta>') if PRN else '') if NOISBN else '<dc:identifier id="isbn">'+ISBN+'</dc:identifier>\n<meta refines="#isbn" property="identifier-type" scheme="onix:codelist5">15</meta>'}
 <dc:title id="t1">{E(TITLE)}</dc:title>
 <dc:creator id="cr1">{E(AUTHOR)}</dc:creator>
 <meta refines="#cr1" property="role" scheme="marc:relators">aut</meta>
