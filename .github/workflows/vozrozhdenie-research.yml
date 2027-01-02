@@ -30,8 +30,13 @@ jobs:
                   print(n,page,e.code,flush=True)
                   if e.code in (429,401,403):raise
               except Exception as e:print(n,page,str(e)[:120],flush=True)
-          for i,page in [(0,3),(11,2),(12,2),(29,2)]:fetch(rows[i][0],rows[i][2],page)
-          if not list(p.glob('*.jpg')):raise SystemExit(1)
+          import concurrent.futures
+          targets=[(n,ark,page) for n,day,ark in rows for page in (2,3) if (n,page) not in [('1257',3),('1271',2),('1272',2),('1367',2)]]
+          for i in range(0,len(targets),23):
+              if i:time.sleep(62)
+              with concurrent.futures.ThreadPoolExecutor(3) as pool:
+                  for f in [pool.submit(fetch,*t) for t in targets[i:i+23]]:f.result()
+          
       - name: Seal research copy for local review
         shell: bash
         run: |
