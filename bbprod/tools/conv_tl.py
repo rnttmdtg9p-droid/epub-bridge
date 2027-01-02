@@ -1,7 +1,7 @@
 # conv_tl.py (2027-01-02): assemble visprose_tl pages (vis/N.json) into src/ like gwrite_tl.
 # usage (inside b/tlNNN): python3 ../../tools/conv_tl.py cfg.json
 # cfg: leaves [A,B]; skip [leaf,...]; ng "tilde" (default: restore g̃ by rule: ng+vowel, particles ng/mga) | "enye" (ñg+vowel) | "none";
-#      ng_except [words kept as printed]; front {heading: toc title}; omit_titles [..]; drop_lines [regex..];
+#      ng_except [words kept as printed]; num_text_pages [pages where numerals are poem/part numbers]; front {heading: toc title}; omit_titles [..]; drop_lines [regex..];
 #      title_join " " (how consecutive #C lines join); fix {"wrong":"right"} exact word fixes after proofreading;
 #      hy_keep / hy_drop [joined words] to force the line-end hyphen decision.
 import json,re,sys,os,shutil,unicodedata
@@ -10,6 +10,7 @@ exec(open('../../tools/hdr.py').read().split('shutil.rmtree')[0]); HDR=HDR.repla
 cfg=json.load(open(sys.argv[1] if len(sys.argv)>1 else 'cfg.json'))
 VDIR=cfg.get('visdir','visf' if os.path.isdir('visf') else 'vis')
 A,B=cfg['leaves']; SK=set(cfg.get('skip',[]))
+NUMTXT=set(cfg.get('num_text_pages',[]))  # pages whose bare numeral lines are stanza/part numbers, not chapters
 V='aeiouáéíóúàèìòùâêîôûAEIOUÁÉÍÓÚÀÈÌÒÙÂÊÎÔÛ'
 DJ=json.load(open('ia/pages.json')) if os.path.exists('ia/pages.json') else None
 ROMP=re.compile(r'^[\s—–\-.]*[IVXLCDM0-9]+[\s—–\-.]*$')
@@ -59,7 +60,7 @@ for n in range(A,B+1):
     first=True
     for l in L:
         if l.startswith('#FN '): continue
-        if re.match(r'#[CT] ',l) and ROMP.match(l[3:]):
+        if re.match(r'#[CT] ',l) and ROMP.match(l[3:]) and n not in NUMTXT:
             if not numeral_ok(l): continue
             l='#C '+l[3:]
         for mk,i in pfn.items():
