@@ -38,19 +38,28 @@ for n in range(A,B+1):
             if lo is not None and hi is not None and amap[lo]==amap[hi]: amap[ii]=amap[lo]
     im=Image.open(f'img/{n}.jpg').convert('L'); sx,sy=im.width/W,im.height/H
     for k,(op,i1,i2,j1,j2) in enumerate(spots,1):
-        best=None
-        for ii in list(range(i1,i2))+[i1-1,i2,i1-2,i2+1]:
-            if 0<=ii<len(a) and ii in amap: best=(1,amap[ii]); break
+        best=None; nxt2=False
+        for ii in list(range(i1,i2)):
+            if ii in amap: best=(1,amap[ii]); break
+        if best is None:
+            lo=amap.get(i1-1); hi=amap.get(i2)
+            if lo is not None and hi is not None and hi==lo+1: best=(1,lo); nxt2=True
+            else:
+                for ii in [i1-1,i2,i1-2,i2+1]:
+                    if 0<=ii<len(a) and ii in amap: best=(1,amap[ii]); break
         pre=' '.join(x[0] for x in a[max(0,i1-4):i1]); post=' '.join(x[0] for x in a[i2:i2+4])
         ea=' '.join(x[0] for x in a[i1:i2]) or '∅'; eb=' '.join(x[0] for x in b[j1:j2]) or '∅'
         key=f'{n}.{k}'
-        if key in DEC: continue
+        if key in DEC and not os.environ.get('ALL'): continue
         idx[key]={'pre':pre,'A':ea,'B':eb,'post':post}
         if best is None: crop=None
         else:
             ws=lines[best[1]]; x1=min(c[0] for t,c in ws); x2=max(c[2] for t,c in ws); yb=max(c[1] for t,c in ws); yt=min(c[3] for t,c in ws)
-            h=yb-yt; box=(max(0,int((x1-30)*sx)),max(0,int((yt-h*0.45)*sy)),min(im.width,int((x2+30)*sx)),min(im.height,int((yb+h*0.3)*sy)))
-            crop=im.crop(box); f=min(1400/crop.width,120/max(1,crop.height)); crop=crop.resize((max(50,int(crop.width*f)),max(30,int(crop.height*f))))
+            h=yb-yt; two=(nxt2 or ws[-1][0].rstrip().endswith(('-','¬'))) and best[1]+1<len(lines)
+            if two: nx=lines[best[1]+1]; yb=max(yb,max(c[1] for t,c in nx)); x2=max(x2,max(c[2] for t,c in nx)); x1=min(x1,min(c[0] for t,c in nx))
+            box=(max(0,int((x1-30)*sx)),max(0,int((yt-h*0.45)*sy)),min(im.width,int((x2+30)*sx)),min(im.height,int((yb+h*0.3)*sy)))
+            crop=im.crop(box); f=min(1400/crop.width,(200 if two else 120)/max(1,crop.height)); crop=crop.resize((max(50,int(crop.width*f)),max(30,int(crop.height*f))))
+        if os.environ.get('CROPS') and crop: os.makedirs('sheets/crops',exist_ok=True); crop.save(f'sheets/crops/{key}.jpg',quality=88)
         rows.append((key,'',crop,best[1] if best else -k))
 
 # group rows by crop line (same page, same djvu line) -> one band with several labels
@@ -70,6 +79,8 @@ for bd in bands:
     if cur and hsum+h>2200: sheets.append(cur); cur=[]; hsum=0
     cur.append((bd,h)); hsum+=h
 if cur: sheets.append(cur)
+if os.environ.get('CROPS'):
+    json.dump(idx,open('sheets/cropindex.json','w'),ensure_ascii=False,indent=0); print(len(rows),'crops'); sys.exit()
 for si,sh in enumerate(sheets):
     img=Image.new('L',(1400,sum(h for _,h in sh)),255); d=ImageDraw.Draw(img); y=0
     for (keys,lab,crop),h in sh:
