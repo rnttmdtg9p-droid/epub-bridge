@@ -14,7 +14,7 @@ V='aeiouáéíóúàèìòùâêîôûAEIOUÁÉÍÓÚÀÈÌÒÙÂÊÎÔÛ'
 DJ=json.load(open('ia/pages.json')) if os.path.exists('ia/pages.json') else None
 ROMP=re.compile(r'^[\s—–\-.]*[IVXLCDM0-9]+[\s—–\-.]*$')
 def pagetext(n):
-    t=json.load(open(f'{VDIR}/{n}.json'))['text']; t=unicodedata.normalize('NFC',t)
+    t=json.load(open(f'{VDIR}/{n}.json'))['text']; t=unicodedata.normalize('NFC',t).replace('ã','a').replace('Ã','A').replace('õ','o'); t=re.sub('([gG])\u0303',r'\1',t) if cfg.get('ng','tilde')!='none' else t
     if t.lstrip().startswith('#AD'): return []
     L=[l.rstrip() for l in t.split('\n')]
     while L and not L[0].strip(): L.pop(0)
@@ -172,8 +172,11 @@ if cfg.get('open_caps',True):
     for s_ in secs:
         for i,b in enumerate(s_['b']):
             if b.startswith('<p>'):
-                m=re.match(r'<p>([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\u0303]+)(?=[\s,.;:!?’]|$)',b)
-                if m: s_['b'][i]='<p>'+m.group(1)[0]+m.group(1)[1:].lower()+b[m.end():]
+                m=re.match(r'<p>([—–]?)((?:[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\u0303]+)(?: [A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\u0303]+)*)(?=[\s,.;:!?’]|$)',b)
+                if m:
+                    ws=m.group(2).split(' '); keep=cfg.get('open_caps_keep',{}).get(m.group(2))
+                    out=keep or ' '.join((w[0]+w[1:].lower()) if k==0 else w.lower() for k,w in enumerate(ws))
+                    s_['b'][i]='<p>'+m.group(1)+out+b[m.end():]
                 break
 secs=[s for s in secs if s['b'] or s.get('part')]
 shutil.rmtree('src',ignore_errors=True); os.makedirs('src/text'); os.makedirs('src/css')
