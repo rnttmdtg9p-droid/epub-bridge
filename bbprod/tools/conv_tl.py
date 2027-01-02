@@ -21,14 +21,12 @@ def pagetext(n):
     # running page numbers the model kept: '#T — X —' or bare numeral heading followed by a continued paragraph
     if L and re.match(r'#[CT] ',L[0]) and ROMP.match(L[0][3:]):
         if re.search(r'[—–-]',L[0][3:]) or (len(L)>1 and L[1].startswith('+ ')): L.pop(0)
-    # false page-end hyphen: djvu's last text line has none -> drop the hyphen, and the dangling fragment if djvu lacks it
-    if L and L[-1].endswith('-') and DJ:
+    # false page-end hyphen: next page does not continue the paragraph and djvu's last line has no hyphen -> drop the hyphen
+    if L and L[-1].endswith('-') and DJ and os.path.exists(f'{VDIR}/{n+1}.json'):
+        nxt=json.load(open(f'{VDIR}/{n+1}.json'))['text'].lstrip()
         dl=[x for x in DJ[n].split('\n') if re.search(r'[a-zA-Z]{2}',x)]
-        last=dl[-1].rstrip() if dl else ''
-        if not re.search(r'[-–—¬]$',last):
-            frag=re.search(r'(\S+)-$',L[-1]).group(1)
-            if frag.lower() not in re.findall(r'[\w\u0303]+',last.lower()): L[-1]=L[-1][:-len(frag)-1].rstrip(); print('page',n,'dropped hallucinated fragment',frag)
-            else: L[-1]=L[-1][:-1]; print('page',n,'dropped false hyphen')
+        if not nxt.startswith('+') and not nxt.startswith('#') and dl and not re.search(r'[-–—¬]$',dl[-1].rstrip()):
+            L[-1]=L[-1][:-1]; print('page',n,'dropped false hyphen (next page starts a paragraph)')
     return [l for l in L if not l.startswith('#PIC') and not any(re.search(r,l) for r in cfg.get('drop_lines',[]))]
 # ---- chapter numerals must run in sequence (I, II, ...); any other bare numeral heading is a page number the model kept
 def rom(x):
@@ -56,6 +54,8 @@ for n in range(A,B+1):
             m=re.match(r'#FN\s*(\(\d+\)|\*+|\d+\)?|[†‡])\s*(.*)',l)
             if m: fnk+=1; pfn[m.group(1)]=f'n{fnk}'; notes[f'n{fnk}']='<p>'+m.group(2)+'</p>'
             elif notes: notes[f'n{fnk}']+='<p>'+l[4:]+'</p>'
+    if str(n) in cfg.get('insert_chapter',{}): L=['#C '+cfg['insert_chapter'][str(n)]]+[x[2:] if x.startswith('+ ') else x for x in L]
+    L=[x[3:] if x.startswith('#C ') and x[3:].strip() in cfg.get('c_as_para',[]) else x for x in L]
     first=True
     for l in L:
         if l.startswith('#FN '): continue
@@ -64,8 +64,10 @@ for n in range(A,B+1):
             l='#C '+l[3:]
         for mk,i in pfn.items():
             if mk in l: l=l.replace(mk,f'@@N{i}@@',1)
-        if first and blocks and blocks[-1][0] in('p','v') and (l.startswith('+ ') or (blocks[-1][1].endswith('-') and not l.startswith('#'))):
-            if not l.startswith('+ '): l='+ '+l
+        if first and blocks and blocks[-1][0] in('p','v') and not l.startswith('+ ') and l[:1].islower() and not re.search(r'[.!?…”»]$',blocks[-1][1]):
+            l='+ '+l; print('page',n,'joined lowercase continuation')
+        if first and l.startswith('+ —') and blocks and re.search(r'[.!?…”»]$',blocks[-1][1]): l=l[2:]; print('page',n,'speech after full stop: new paragraph')
+        if first and blocks and blocks[-1][0] in('p','v') and l.startswith('+ '):
             blocks[-1][1]+='\x00'+l[2:]; first=False; continue
         first=False
         if l.startswith('+ '): l=l[2:]
@@ -94,7 +96,7 @@ def joinp(t):
 for b in blocks: b[1]=joinp(b[1])
 # a printed hyphen closing a paragraph before a new speech (printer's slip for the full stop) -> '.'
 for i,b in enumerate(blocks[:-1]):
-    if b[0]=='p' and re.search(r'[\w\u0303]-$',b[1]) and blocks[i+1][1].startswith('—'): print('para-end hyphen -> .',b[1][-30:]); b[1]=b[1][:-1]+'.'
+    if b[0]=='p' and re.search(r'[\w\u0303]-$',b[1]): print('para-end hyphen -> .',b[1][-30:]); b[1]=b[1][:-1]+'.'
 # ---- tilde over g by rule
 EXC=set(w.lower() for w in cfg.get('ng_except',[]))
 chg={}
@@ -137,6 +139,8 @@ while i<len(blocks):
         if head in cfg.get('omit_titles',[]): cur=None
         else: cur={'t':FR.get(head,head),'b':[],'front':head in FR}; secs.append(cur)
         i+=1; continue
+    if k=='t' and t.strip().rstrip('.') in cfg.get('parts',{}):
+        cur={'t':cfg['parts'][t.strip().rstrip('.')],'b':[],'part':True}; secs.append(cur); cur=None; i+=1; continue
     if cur is None:
         if k=='t' and t in FR: cur={'t':FR[t],'b':[],'front':True}; secs.append(cur)
         i+=1; continue
@@ -171,18 +175,25 @@ if cfg.get('open_caps',True):
                 m=re.match(r'<p>([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\u0303]+)(?=[\s,.;:!?’]|$)',b)
                 if m: s_['b'][i]='<p>'+m.group(1)[0]+m.group(1)[1:].lower()+b[m.end():]
                 break
-secs=[s for s in secs if s['b']]
+secs=[s for s in secs if s['b'] or s.get('part')]
 shutil.rmtree('src',ignore_errors=True); os.makedirs('src/text'); os.makedirs('src/css')
 spine=[];toc=[]
 def W(fn,t,b):
     x=HDR.format(t=re.sub('<[^>]+>','',t),b=b); etree.fromstring(x.encode()); open('src/text/'+fn,'w').write(x); spine.append(fn)
+partnode=None
 for n,s in enumerate(secs,1):
     fn=f'kab-{n:02d}.xhtml'; sid=(f'front-{n:02d}' if s.get('front') else f'kab-{n:02d}')
+    if s.get('part'):
+        W(fn,s['t'],f'<section id="part-{n:02d}" epub:type="part" role="doc-part" class="bb-part">\n<h2>{s["t"]}</h2>\n</section>')
+        partnode={'t':re.sub('<[^>]+>','',s['t']),'h':'text/'+fn,'c':[]}; toc.append(partnode); continue
     W(fn,s['t'],f'<section id="{sid}" epub:type="chapter" role="doc-chapter">\n<h2>{s["t"]}</h2>\n'+'\n'.join(s['b'])+'\n</section>')
-    toc.append({'t':re.sub('<[^>]+>','',s['t']),'h':'text/'+fn,'c':[]})
+    node={'t':re.sub('<[^>]+>','',s['t']),'h':'text/'+fn,'c':[]}
+    if partnode is not None and not s.get('front'): partnode['c'].append(node)
+    else: toc.append(node)
 json.dump(spine,open('src/spine.json','w'),indent=1); json.dump(toc,open('src/toc.json','w'),indent=1,ensure_ascii=False)
 open('src/lang','w').write('tl'); shutil.copy('../../tools/core.css','src/css/core.css')
 open('src/css/local.css','w').write('p.bb-verse{text-indent:0;margin:0 0 0 1.5em}\np.bb-verse.bb-stanza{margin-top:.9em}\np.bb-end{text-align:center;text-indent:0;margin-top:2em;font-variant:small-caps;letter-spacing:.1em}\n'
+ 'section.bb-part h2{margin-top:30%;text-align:center}\n'
  'hr.bb-break{border:0;text-align:center;margin:1em 0}\nhr.bb-break:after{content:"* * *"}\n.bb-center{text-align:center;text-indent:0}\nh3.bb-sub{font-size:1em;text-align:center;font-weight:400;font-style:italic}\n')
 json.dump(notes,open('notes.json','w'),ensure_ascii=False,indent=1)
 if notes: os.system('python3 ../../tools/pgfn_tl.py post src notes.json')
