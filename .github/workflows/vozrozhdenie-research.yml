@@ -30,12 +30,15 @@ jobs:
                   print(n,page,e.code,flush=True)
                   if e.code in (429,401,403):raise
               except Exception as e:print(n,page,str(e)[:120],flush=True)
-          import concurrent.futures
-          targets=[(n,ark,page) for n,day,ark in rows for page in (2,3) if (n,page) not in [('1257',3),('1271',2),('1272',2),('1367',2)]]
-          for i in range(0,len(targets),23):
-              if i:time.sleep(62)
-              with concurrent.futures.ThreadPoolExecutor(3) as pool:
-                  for f in [pool.submit(fetch,*t) for t in targets[i:i+23]]:f.result()
+          for year in [1928,1929]:
+              try:
+                  link='https://openapi.bnf.fr/date/periodique/gallica/1.0.0/Issues?ark=cb328925958/date&date='+str(year)
+                  with u.urlopen(link,timeout=30) as r:b=r.read()
+                  (p/f'{year}.xml').write_bytes(b)
+              except Exception as e:print(str(e))
+          for n,d,a in rows:
+              if n in ['1284','1300','1315']:
+                  for v in ([1,4,5,6,7,8] if n=='1315' else [1,4]):fetch(n,a,v)
           
       - name: Seal research copy for local review
         shell: bash
