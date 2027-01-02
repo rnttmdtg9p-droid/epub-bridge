@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check publisher record and public source formats
+      - name: Inspect public library holdings and open downloads
         shell: python
         run: |
           import urllib.request as u, urllib.error as err, urllib.parse as url
@@ -28,32 +28,38 @@ jobs:
                       print(json.loads(e.read()).get('error',{}).get('message','')[:220])
               except Exception as e: print(type(e).__name__)
               return b''
+          
+          from html.parser import HTMLParser
+          class Record(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.links=[];self.strings=[]
+              def handle_starttag(self,tag,attrs):
+                  m=dict(attrs)
+                  if tag=='a' and m.get('href'): self.links.append(m['href'])
+              def handle_data(self,s):
+                  s=' '.join(s.split())
+                  if 0<len(s)<130 and re.search(r'(captcha|moment|limited|access|[Ss]taline|available|[Ff]ull view|PDF|[Tt]ext only|[Dd]ownload|log in|sign in|[Pp]ublic domain|[Cc]opyright)',s,re.I):
+                      self.strings.append(s)
+          def read(link):
+              page=get(link).decode('utf-8','replace')
+              h=Record();h.feed(page)
+              print('Status',h.strings[:20])
+              return [url.urljoin(link,x) for x in h.links if re.search(r'\.(pdf|epub|txt)($|\?)',x,re.I) and 'login' not in x.lower()]
           links=[]
-          meta=get('https://www.googleapis.com/books/v1/volumes/'+V)
-          if meta and meta.startswith(b'{'):
-              v=json.loads(meta)
-              vi=v.get('volumeInfo',{})
-              print('Volume',v.get('id'),{k:vi.get(k) for k in ['title','publishedDate','language','pageCount']})
-              a=v.get('accessInfo',{})
-              print('Access',{k:a.get(k) for k in ['country','viewability','publicDomain','accessViewStatus']})
-              if v.get('id')==V and a.get('publicDomain') and not a.get('downloadAccess',{}).get('restricted'):
-                  for fmt in ('epub','pdf'):
-                      if a.get(fmt,{}).get('downloadLink'):links.append(a[fmt]['downloadLink'])
-          if not links:
-              from html.parser import HTMLParser
-              class Menu(HTMLParser):
-                  def handle_starttag(self,tag,attrs):
-                      m=dict(attrs)
-                      if tag!='a' or not m.get('href'):return
-                      ref=url.urljoin('https://books.google.com/',m['href'])
-                      if '/books/download/' in ref and re.search(r'\.(pdf|epub)\?',ref,re.I) and V in ref:links.append(ref)
-              page=get('https://books.google.com/books?id='+V).decode('utf-8','replace')
-              print('Catalogue',re.findall('<title>(.*?)</title>',page)[:1],len(page))
-              print('Labels',[s for s in ['Full view','Free Ebook','Download PDF','Download EPUB','Snippet view','Read for free','No preview','From inside the book','262 pages'] if s.lower() in page.lower()])
-              Menu().feed(page)
+          for link in ['https://babel.hathitrust.org/cgi/pt?id=ucbk.ark:/28722/h2zg6gr8f','https://www.loc.gov/item/92892852/','https://catalogue.bnf.fr/ark:/12148/cb317533291']:
+              l=read(link)
+              print('Direct files',len(l))
+              for f in l:
+                  if url.urlsplit(f).hostname==url.urlsplit(link).hostname and any(t in f for t in ['h2zg6gr8f','92892852','cb317533291']):links.append(f)
+          ia='https://archive.org/advancedsearch.php?'+url.urlencode({'q':'mediatype:texts AND (title:("Avec Staline dans le Kremlin") OR (creator:(Bajanov OR Bazhanov OR Baschanow) AND year:1930))','fl[]':['identifier','title'],'rows':20,'output':'json'},doseq=True)
+          raw=get(ia)
+          if raw.startswith(b'{'):print('Archive records',json.loads(raw).get('response',{}).get('docs',[]))
+          data=get('https://openlibrary.org/books/OL1367658M.json')
+          if data.startswith(b'{'):print('Digitization records',json.loads(data).get('ocaid'),json.loads(data).get('source_records',[])[:6])
           print('Public links',len(links))
           for link in dict.fromkeys(links):
-              if url.urlsplit(link).hostname not in ['books.google.com','books.googleusercontent.com','books.google.ca']:continue
+              if url.urlsplit(link).hostname not in ['babel.hathitrust.org','www.loc.gov','catalogue.bnf.fr']:continue
               raw=get(re.sub('^http:','https:',link),160000000)
               ext=None
               if raw.startswith(b'%PDF-') and b'%%EOF' in raw[-8192:]:ext='pdf'
