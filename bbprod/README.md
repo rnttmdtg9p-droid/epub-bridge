@@ -68,3 +68,17 @@ Drive folder german_expansion/ (lowercase contents.txt). See docs/briefs/builder
 tpl_ru (essay «Зачем всё-таки читать классику?»), bbbuild_ru.py, mkgen_ru.py, bbqa_ru.py, gwrite_ru.py, pgfn_ru.py, rupg.sh,
 fontcover.py (Cyrillic glyph check, also run by cover_en.py). queue/ru = ranks 201–400 of Russian_Collection_next_200_titles_201-400.xls
 (row "sheet" block holds English title, genre, text status). Drive folder russian_expansion/.
+
+## Tagalog (tl) — Koleksiyong Tagalog (2027-01-02)
+tpl_tl (essay «Bakit Dapat Basahin ang mga Klasiko?», Claude's own translation of the English essay), bbbuild_tl.py (from bbbuild_es.py,
+Tagalog labels, lang tl, no ISBN / PRN line "Walang ISBN; hiniling na ang PRN"), mkgen_tl.py (no_isbn + pub_year 2027; refuses a
+book with no portrait.json unless meta.json quotes Alex's exception), bbqa_tl.py, gwrite_tl.py, pgfn_tl.py, tlpg.sh.
+- Keep the authors' spelling (no modernising, no translation). gwrite_tl only restores the print from PG transcription markers:
+  "~g"/"~G" -> g̃ (g + U+0303), double tilde U+0360 over "ng" -> "ng̃", NFC; drops PG notes and "Páhiná N" labels, and WARNs on any
+  other "~" (check those words against the page scans).
+- Drop caps follow the Spanish rule (no initial after ¡ ¿ — or quotes); an initial keeps its combining mark (G̃).
+- Body fonts (Spectral/Mulish) have U+0303 with mark positioning; cover_en.py now checks cover fonts for combining marks
+  (e.g. Abril Fatface lacks U+0303).
+- Gate TLTEXT fails on leftover PG markers/notes, '~', U+0360, page labels, non-NFC text. NAVLANG has a tl list.
+- Drive folder tagalog/ (covers/<stem>.jpg, CONTENTS.txt with urn:uuid in column 2; PRN request JSON per book in Mac PRN/requests/).
+- Queue production/queue/tl, ranks = row order of the "Title shortlist" sheet of Tagalog-Public-Domain-Literature.xlsx (1–39).

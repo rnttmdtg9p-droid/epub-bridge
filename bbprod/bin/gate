@@ -25,6 +25,9 @@ Rules (code: origin):
             [COVERDARK, COVERPALE and COVERSIM warn only for ru 401-553 and 554-649 (12-24 Sholem Aleichem / Feuchtwanger) with --cover-source "english edition": adapted English covers may be dark by design, Alex 12-24 01:34]
             [COVERDARK, and COVERSIM against 3596 only, warn for en/3594 A Chameleon: same Russian plum template as 3596; Alex 12-25 asked for the same cover in both languages]
   TITLELANG English page <title> (Chapter/Part/Endnotes...) in a Russian book        (12-24 sci-fi run)
+  TLTEXT    Tagalog transcription leftovers (2027-01-02): PG '~g'/'~G' markers or any '~', U+0360 double tilde, English/PG notes
+            ([Transcriber's note, [Paalala ng nagsalin, Tagubilin/Paliwanag ng Tagapagsalin, Bumalik sa pahina, Wala sa orihinal),
+            'Páhiná N' page labels, 'Illustration' placeholders; text not NFC; g̃ written with another mark [fail]
   TEXTSCAN  Russian text defects (tools/textscan_ru.py, Builder A 12-23): ANGLE_MARKER + SOURCE_NOTE fail ('Прим. ред.' alone warns); glued italics, Latin lookalikes, hyphen-space, joined caps, broken paragraphs [warn]
 Exit 1 on any FAIL. Prints WARN lines too. Writes BOOK.gate.json.
 """
@@ -102,7 +105,8 @@ navt = next((t for n, t in xh.items() if n.endswith('nav.xhtml')), '')
 FOREIGN = {'it': ['Cubierta', 'Portada', 'Couverture', 'Cover</a>'], 'fr': ['Cubierta', 'Portada', 'Copertina', 'Cover</a>'],
            'es': ['Copertina', 'Frontespizio', 'Couverture', 'Cover</a>'], 'en': ['Cubierta', 'Portada', 'Copertina', 'Couverture'],
            'de': ['Cubierta', 'Portada', 'Copertina', 'Frontespizio', 'Couverture', 'Cover</a>', 'Indice'],
-           'ru': ['Cubierta', 'Portada', 'Copertina', 'Couverture', 'Umschlag', 'Cover</a>', 'Indice', 'Inhalt', 'Contents</a>']}
+           'ru': ['Cubierta', 'Portada', 'Copertina', 'Couverture', 'Umschlag', 'Cover</a>', 'Indice', 'Inhalt', 'Contents</a>'],
+           'tl': ['Cubierta', 'Portada', 'Copertina', 'Couverture', 'Umschlag', 'Cover</a>', 'Índice', 'Indice', 'Inhalt', 'Contents</a>', 'Title Page']}
 for w in FOREIGN.get(lang, []):
     if w in navt: W('NAVLANG', f'nav.xhtml has {w!r} in a {lang} book')
 # TITLELANG (12-24: Russian sci-fi books kept English <title>Chapter 1</title> from the source EPUB)
@@ -198,6 +202,14 @@ if PLAN is not None or PLANG:
     else:
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'covplan.py'), 'check', PLANG, PLAN], capture_output=True, text=True)
         if r.returncode: F('COVERPLAN', r.stdout.strip().replace('\n', '; '))
+# TLTEXT (Tagalog only, 2027-01-02): PG transcription markers and notes must not reach the book; g̃ is g + U+0303, NFC
+if lang == 'tl':
+    _tlpat = re.compile(r'~|\u0360|Transcriber|Paalala ng nagsalin|Tagubilin ng Tagapagsalin|Paliwanag ng Tagapagsalin|Bumalik sa pahina|Wala sa orihinal|P[áa]hin[áa]\s+\d+|\[Illustration|\[Larawan|[gG][\u0302\u0304\u0306\u0360]')
+    for n, t in xh.items():
+        if re.search(r'bb-(essay|afterword|credits|edition|colophon|more-books|author)', n): continue
+        body = re.sub(r'<[^>]+>', ' ', t)
+        for m in list(_tlpat.finditer(body))[:3]: F('TLTEXT', f'{n}: {body[max(0, m.start()-30):m.end()+20]!r}')
+        if unicodedata.normalize('NFC', body) != body: F('TLTEXT', f'{n}: text is not NFC')
 # TEXTSCAN (Russian only; the scan skips other languages)
 try:
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))

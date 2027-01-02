@@ -22,11 +22,12 @@ if not _art or not os.path.isfile(_art):
 TOOLS=os.path.dirname(os.path.abspath(__file__))
 def css(d): return ';'.join(f'{k}:{v}' for k,v in (d or {}).items())
 _txt=' '.join(str(spec.get(k) or '') for k in ('title','author','subtitle','translator'))
-if any('\u0400'<=c<='\u04ff' for c in _txt):   # Cyrillic: Google families without it fall back silently (Russian covers, 2026-12-23)
+import unicodedata as _ud; _txt=_ud.normalize('NFC',_txt)
+if any('\u0400'<=c<='\u04ff' or '\u0300'<=c<='\u036f' for c in _txt):   # Cyrillic: Google families without it fall back silently (Russian covers, 2026-12-23); Tagalog g̃ = g + U+0303 (2027-01-02)
     sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from fontcover import missing as _miss
     _bad=[(f.split(':')[0].replace('+',' '),''.join(_miss(f,_txt))) for f in spec.get('fonts',[])]
     _bad=[b for b in _bad if b[1]]
-    if _bad: sys.exit('COVER FONT LACKS CYRILLIC: '+'; '.join(f'{n} misses {m}' for n,m in _bad)+' -> pick fonts with Cyrillic (fontcover.py)')
+    if _bad: sys.exit('COVER FONT LACKS GLYPHS (Cyrillic / combining tilde): '+'; '.join(f'{n} misses {m}' for n,m in _bad)+' -> pick fonts with Cyrillic (fontcover.py)')
 fonts=''.join(f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family={f}&display=block">' for f in spec.get('fonts',[]))
 L=spec['logo']; lh=L.get('h',120); col=L.get('color','#FCC761')
 # logo geometry from bb-cover-logo spec: icon 82x105, text block; height ref 105 (icon), wordmark to the right
