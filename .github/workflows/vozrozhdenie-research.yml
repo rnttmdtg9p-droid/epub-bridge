@@ -14,12 +14,12 @@ jobs:
         run: |
           set -eu
           mkdir data
-          python -m pip download --only-binary=:all: --platform macosx_11_0_arm64 --python-version 312 --no-deps tesserocr rapidfuzz -d data || true
-          curl -fsSL --retry 2 https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main/rus.traineddata -o data/rus.traineddata
-          curl -fsSL --retry 2 https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata -o data/fast.traineddata
+          python -m pip download --only-binary=:all: --platform macosx_13_0_arm64 --python-version 312 --no-deps onnxruntime==1.22.1 pymorphy3-dicts-ru pymorphy3 dawg2-python -d data || true
           cd data
-          npm install --ignore-scripts --no-audit --no-fund tesseract.js@6.0.1
-          sha256sum *whl *.traineddata || true
+          curl -fsSL --retry 1 'https://huggingface.co/api/models/RapidAI/RapidOCR' | python -c 'import json,sys; print([f["rfilename"] for f in json.load(sys.stdin)["siblings"] if "cyrillic" in f["rfilename"].lower() or "eslav" in f["rfilename"].lower()])' || true
+          for f in PP-OCRv5/rec/cyrillic_PP-OCRv5_rec_mobile.onnx PP-OCRv5/rec/cyrillic_PP-OCRv5_mobile_rec.onnx PP-OCRv3/rec/cyrillic_PP-OCRv3_rec_mobile.onnx; do curl -fsSL --retry 1 "https://huggingface.co/RapidAI/RapidOCR/resolve/main/$f" -o "${f##*/}" || true;done
+          curl -fsSL 'https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/dict/ppocrv5_cyrillic_dict.txt' -o cyr.txt || true
+          sha256sum *
       - name: Seal research copy for local review
         shell: bash
         run: |
