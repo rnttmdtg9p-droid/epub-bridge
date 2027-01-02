@@ -1,7 +1,7 @@
 # conv_tl.py (2027-01-02): assemble visprose_tl pages (vis/N.json) into src/ like gwrite_tl.
 # usage (inside b/tlNNN): python3 ../../tools/conv_tl.py cfg.json
 # cfg: leaves [A,B]; skip [leaf,...]; ng "tilde" (default: restore g̃ by rule: ng+vowel, particles ng/mga) | "enye" (ñg+vowel) | "none";
-#      ng_except [words kept as printed]; num_text_pages [pages where numerals are poem/part numbers]; front {heading: toc title}; omit_titles [..]; drop_lines [regex..];
+#      ng_except [words kept as printed]; num_text_pages [pages where numerals are poem/part numbers]; num_force [pages whose misprinted chapter numeral is kept]; front {heading: toc title}; omit_titles [..]; drop_lines [regex..];
 #      title_join " " (how consecutive #C lines join); fix {"wrong":"right"} exact word fixes after proofreading;
 #      hy_keep / hy_drop [joined words] to force the line-end hyphen decision.
 import json,re,sys,os,shutil,unicodedata
@@ -38,8 +38,10 @@ def rom(x):
     for i,c in enumerate(x): t+=-v[c] if i+1<len(x) and v[c]<v[x[i+1]] else v[c]
     return t
 last=[0]
-def numeral_ok(l):
+NUMFORCE=set(cfg.get('num_force',[]))  # pages whose chapter numeral is a printer's slip: keep as printed, count as the next chapter
+def numeral_ok(l,n=None):
     r=rom(l[3:])
+    if n in NUMFORCE: last[0]+=1; print('page',n,'numeral kept as printed',l[3:]); return True
     if r==last[0]+1 or (l.startswith('#C') and r==1): last[0]=r; return True
     print('drop numeral heading',l[3:]); return False
 # ---- stream of blocks
@@ -61,7 +63,7 @@ for n in range(A,B+1):
     for l in L:
         if l.startswith('#FN '): continue
         if re.match(r'#[CT] ',l) and ROMP.match(l[3:]) and n not in NUMTXT:
-            if not numeral_ok(l): continue
+            if not numeral_ok(l,n): continue
             l='#C '+l[3:]
         for mk,i in pfn.items():
             if mk in l: l=l.replace(mk,f'@@N{i}@@',1)
