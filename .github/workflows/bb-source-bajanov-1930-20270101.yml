@@ -1,0 +1,76 @@
+name: Verify public downloads for Bajanov 1930
+on:
+  push:
+    branches: ['bb-source-bajanov-1930-20270101']
+    paths: ['.github/workflows/bb-source-bajanov-1930-20270101.yml']
+permissions: {}
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check publisher record and public source formats
+        shell: python
+        run: |
+          import urllib.request as u, urllib.error as err, urllib.parse as url
+          import re, json, hashlib, html, pathlib, zipfile, io, subprocess
+          V='B-LQE-x4fbAC'
+          def get(link,limit=4000000):
+              print('Request',url.urlsplit(link).hostname,flush=True)
+              try:
+                  with u.urlopen(u.Request(link,headers={'User-Agent':'PublicBookLookup/1.0 (single title bibliographic request)'}),timeout=50) as r:
+                      print(r.status,r.headers.get_content_type(),url.urlsplit(r.geturl()).path[:65])
+                      data=r.read(limit+1)
+                      if len(data)<=limit:return data
+              except err.HTTPError as e:
+                  print('HTTP',e.code)
+                  if e.code in (400,403,429) and e.headers.get_content_type()=='application/json':
+                      print(json.loads(e.read()).get('error',{}).get('message','')[:220])
+              except Exception as e: print(type(e).__name__)
+              return b''
+          links=[]
+          meta=get('https://www.googleapis.com/books/v1/volumes/'+V)
+          if meta and meta.startswith(b'{'):
+              v=json.loads(meta)
+              vi=v.get('volumeInfo',{})
+              print('Volume',v.get('id'),{k:vi.get(k) for k in ['title','publishedDate','language','pageCount']})
+              a=v.get('accessInfo',{})
+              print('Access',{k:a.get(k) for k in ['country','viewability','publicDomain','accessViewStatus']})
+              if v.get('id')==V and a.get('publicDomain') and not a.get('downloadAccess',{}).get('restricted'):
+                  for fmt in ('epub','pdf'):
+                      if a.get(fmt,{}).get('downloadLink'):links.append(a[fmt]['downloadLink'])
+          if not links:
+              from html.parser import HTMLParser
+              class Menu(HTMLParser):
+                  def handle_starttag(self,tag,attrs):
+                      m=dict(attrs)
+                      if tag!='a' or not m.get('href'):return
+                      ref=url.urljoin('https://books.google.com/',m['href'])
+                      if '/books/download/' in ref and re.search(r'\.(pdf|epub)\?',ref,re.I) and V in ref:links.append(ref)
+              page=get('https://books.google.com/books?id='+V).decode('utf-8','replace')
+              print('Catalogue',re.findall('<title>(.*?)</title>',page)[:1],len(page))
+              print('Labels',[s for s in ['Full view','Free Ebook','Download PDF','Download EPUB','Snippet view','Read for free','No preview','From inside the book','262 pages'] if s.lower() in page.lower()])
+              Menu().feed(page)
+          print('Public links',len(links))
+          for link in dict.fromkeys(links):
+              if url.urlsplit(link).hostname not in ['books.google.com','books.googleusercontent.com','books.google.ca']:continue
+              raw=get(re.sub('^http:','https:',link),160000000)
+              ext=None
+              if raw.startswith(b'%PDF-') and b'%%EOF' in raw[-8192:]:ext='pdf'
+              elif raw.startswith(b'PK'):
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      if z.read('mimetype')==b'application/epub+zip' and z.testzip()==None:ext='epub'
+              if not ext:
+                  print('No unrestricted file',len(raw),[m for m in ['captcha','sign in','not available'] if m in raw.lower().decode('utf-8','ignore')])
+                  continue
+              print('File',ext,len(raw),hashlib.sha256(raw).hexdigest())
+              target=pathlib.Path('source');target.mkdir(exist_ok=True)
+              (target/('Bajanov-1930.'+ext)).write_bytes(raw)
+          
+      - name: Transfer only validated public downloads
+        if: hashFiles('source/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bajanov-1930
+          path: source/
+          retention-days: 1
