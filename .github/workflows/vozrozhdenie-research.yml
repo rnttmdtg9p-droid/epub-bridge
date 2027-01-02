@@ -1,0 +1,73 @@
+name: Gallica newspaper source check
+on:
+  push:
+    branches: ['bb-source-bajanov-1930-20270101']
+    paths: ['.github/workflows/vozrozhdenie-research.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Read Gallica public sources
+        shell: python
+        run: |
+          import urllib.request as u, urllib.error as err, pathlib, time, json, hashlib, collections
+          rows=[["1257","1928-11-10","bd6t5587307f"],["1260","1928-11-13","bd6t55873104"],["1262","1928-11-15","bd6t5587312w"],["1263","1928-11-16","bd6t55873138"],["1264","1928-11-17","bd6t5587314n"],["1265","1928-11-18","bd6t55873151"],["1266","1928-11-19","bd6t5587316d"],["1267","1928-11-20","bd6t5587317s"],["1268","1928-11-21","bd6t55873185"],["1269","1928-11-22","bd6t5587319j"],["1270","1928-11-23","bd6t5587320g"],["1271","1928-11-24","bd6t5587321v"],["1272","1928-11-25","bd6t55873227"],["1273","1928-11-26","bd6t5587323m"],["1274","1928-11-27","bd6t55873240"],["1281","1928-12-04","bd6t55873316"],["1282","1928-12-05","bd6t5587332k"],["1284","1928-12-07","bd6t5587334b"],["1299","1928-12-22","bd6t5587349k"],["1300","1928-12-23","bd6t5587350h"],["1303","1928-12-26","bd6t5587353n"],["1304","1928-12-27","bd6t55873541"],["1305","1928-12-28","bd6t5587355d"],["1310","1929-01-02","bd6t5587360v"],["1312","1929-01-04","bd6t5587362m"],["1315","1929-01-07","bd6t5587365r"],["1320","1929-01-12","bd6t55873706"],["1322","1929-01-14","bd6t5587372z"],["1361","1929-02-22","bd6t5587411t"],["1367","1929-02-28","bd6t55874173"]]
+          p=pathlib.Path('data');p.mkdir()
+          q=collections.deque()
+          def fetch(n,ark,page,size='!1500,1500'):
+              while q and (len(q)>=50 or sum(x[1] for x in q)>12300000):
+                  time.sleep(max(0,61+q[0][0]-time.monotonic()));q.popleft()
+              link=f'https://openapi.bnf.fr/image/iiif/gallica/1.0.0/image/v3/ark:/12148/{ark}/f{page}/full/{size}/0/default.jpg'
+              try:
+                  with u.urlopen(u.Request(link,headers={'User-Agent':'HistoricalNewspaperStudy/1.0'}),timeout=30) as r:b=r.read()
+                  q.append((time.monotonic(),len(b)))
+                  assert b.startswith(b'\xff\xd8') and b.endswith(b'\xff\xd9')
+                  (p/f'{n}-{page}.jpg').write_bytes(b)
+                  print(n,page,len(b),hashlib.sha256(b).hexdigest(),flush=True)
+              except err.HTTPError as e:
+                  print(n,page,e.code,flush=True)
+                  if e.code in (429,401,403):raise
+              except Exception as e:print(n,page,str(e)[:120],flush=True)
+          for i,page in [(0,3),(11,2),(12,2),(29,2)]:fetch(rows[i][0],rows[i][2],page)
+          if not list(p.glob('*.jpg')):raise SystemExit(1)
+      - name: Seal research copy for local review
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEGTCCAoGgAwIBAgIUFDGH7TAwsdoDgJFI1YqCGMBto9wwDQYJKoZIhvcNAQEL
+          BQAwHDEaMBgGA1UEAwwRUmVzZWFyY2ggVHJhbnNmZXIwHhcNMjcwMTAyMDQwMzIx
+          WhcNMjcwMTA3MDQwMzIxWjAcMRowGAYDVQQDDBFSZXNlYXJjaCBUcmFuc2ZlcjCC
+          AaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAIdZ1ZjtQinovtpzMVjHO9iT
+          WH4g9UV3++IYu15YuuNb+VVk9t5tW1BoAbd06NB8nr9R50DZ3beUZznKG57wh502
+          Uh9L7tX4VHiXDd09cDmOQN2dXF2cbCzLdFRjWvky9lNTjZ6qfffdkvToqWeXlfNO
+          yneHpOYGKYNXecT196X9wIjKk0Ly9r6gOsavJAh/cY/3HM9GMMZ7SX2IEUpZRQwI
+          tgSOGWpAkP403xh9FBAXHGv825LwhM/4hInLzP8D1k60ZDbUjy+qW8e+oAqkGmWh
+          ZPKuNlovanx9sowlFU4dtpzOJsgwwFXtp3J7j74YLcUXBgCk4m6iTOxEllL/pOJ0
+          YPa/qzVjVl0R2Tj+PSNLftTs6sDaXprzZEvp7GNpeCuz+GCILv842GqpDsASVGX7
+          PBlVjSgoeybhp5F4jEW2DeixtrSIOPgfrDFMuyvEtzDOsR/60mnlsGhl0lyjL5Jl
+          O4tGs6NAMMrzBrBAmISwVI/poz25LXhhTIBvS4udXwIDAQABo1MwUTAdBgNVHQ4E
+          FgQUEEWFS09Ya6D7EgjStVRDoyL6TpgwHwYDVR0jBBgwFoAUEEWFS09Ya6D7EgjS
+          tVRDoyL6TpgwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAcVQu
+          uW9LSIoN7vGFXCYZkFNKKmPBIXTUCWhx+E7v4m/Ojd8b1jVVgDHqm9DB5YtJsbMx
+          yMLAtYqmRUgI5WykWyV86Ue43nkQk/dcsj0AFqSK0kRDNcv8pz6W11c4nkMhD7hl
+          BEXhVkPLXzJb/XEmR6kowDtuc2lulRlKDkPF8FZxOot3QA91iLTPKZ7tDWmaRy7g
+          xEn/4bZOTw+JSp3kNBJe8uqJHlKcsz6lK+Lpwri4t+lTGAQ/JCXIim5P4QLxheJj
+          Jwv8wqkTmeE4WR/dEfH6ev3HD8KfaWgu5L8sPb51BYrLp3owwLgMLuegUu4l8p7C
+          TEljLrfgmklZiKGMoJGO4MuHOufSOCty8xDSCY0QmKgbdf53foWMyXf10EQ55m6B
+          RLY8PUnoDtEAC+80tkRG3g/aY6vQgLs5+5S2k3t67T0B8ae2CfS8bGpCf5MQupis
+          EzPEP8puOZwlYMHTPJVwbG9/NI5ZE/tDmUr4shNhbn8y+Na7kPPZKyt1eJBc
+          -----END CERTIFICATE-----
+          CERT
+          tar czf review.tgz data
+          openssl cms -encrypt -aes-256-cbc -binary -in review.tgz -out review.cms -outform DER recipient.pem
+          sha256sum review.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review
+          path: review.cms
+          retention-days: 1
+          compression-level: 0
