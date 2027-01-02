@@ -82,7 +82,7 @@ for n, t in xh.items():
 # ILLUS
 imgs = [n for n in names if re.search(r'images/(p\d+|plate|lang_|r_|pl)', n) and n.lower().endswith(('.jpg', '.jpeg', '.png'))]
 figs = sum(len(re.findall(r'<figure[^>]*class="[^"]*bb-(figure|orig|plate)', t)) for t in xh.values())
-illus = re.compile(r'(Edizione illustrata|Edición ilustrada|Édition illustrée|Illustrated edition|Illustrierte Ausgabe|Иллюстрированное издание|With illustrations|Con illustrazioni|Con ilustraciones)', re.I)
+illus = re.compile(r'(Edizione illustrata|Edición ilustrada|Édition illustrée|Illustrated edition|Illustrierte Ausgabe|Иллюстрированное издание|With illustrations|Con illustrazioni|Con ilustraciones|May mga larawang-guhit)', re.I)
 has_line = any(illus.search(strip(t)) for t in xh.values())
 if has_line and figs == 0 and not imgs: F('ILLUS', 'illustrated-edition line but no plates')
 if figs >= 3 and not has_line: W('ILLUS', f'{figs} plates but no illustrated-edition line')
